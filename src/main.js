@@ -24,6 +24,7 @@ function write(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch 
 const state = (s) => { document.body.dataset.state = s; $('#drawbar').hidden = s !== 'drawing'; $('#reading').hidden = s !== 'reading' }
 let noticeTimer
 function notice(text, ms = 6000) { const n = $('#notice'); n.textContent = text; n.hidden = !text; clearTimeout(noticeTimer); if (text) noticeTimer = setTimeout(() => { n.hidden = true }, ms) }
+const covered = () => document.body.dataset.state === 'result' && app.view === 'field' && !!block
 const day = () => app.result.days[app.at]
 const todayIndex = () => { const i = app.result.days.findIndex((d) => d.day === app.data.today); return i < 0 ? app.result.days.length - 1 : i }
 
@@ -175,9 +176,9 @@ function setView(v) {
   app.view = block ? v : 'map'; document.body.dataset.view = app.view
   document.querySelectorAll('#view button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === app.view))
   block?.setActive(app.view === 'field' && document.body.dataset.state === 'result')
-  if (app.view === 'map' && app.result) { paintMap(); requestAnimationFrame(() => { map.map.resize(); map.showField(app.field.ring, small ? 40 : 90) }) }
+  if (app.view === 'map' && app.result) { paintMap(); requestAnimationFrame(() => { map.resize(); map.showField(app.field.ring, small ? 40 : 90) }) }
 }
-function settle() { map.map.resize(); block?.resize(); timeline.resize() }
+function settle() { map.resize(); map.sharpen(); if (app.result) { block?.resize(); timeline.resize() } }
 
 /* ---------- panel ---------- */
 
@@ -353,12 +354,12 @@ $('#block').addEventListener('pointermove', (e) => {
 })
 $('#block').addEventListener('pointerleave', () => { $('#pixel').hidden = true })
 let sizing = 0
-new ResizeObserver(() => { cancelAnimationFrame(sizing); sizing = requestAnimationFrame(() => { if (document.body.dataset.state === 'result') { block?.resize(); timeline.resize() } }) }).observe($('#stage'))
+new ResizeObserver(() => { cancelAnimationFrame(sizing); sizing = requestAnimationFrame(() => { map?.resize(); if (document.body.dataset.state === 'result') { block?.resize(); timeline.resize() } }) }).observe($('#stage'))
 document.fonts?.ready.then(() => timeline.draw())
 
 import('./map.js').then(({ createMap }) => {
   let first = true
-  map = createMap($('#map'), { still, onDraft: drawInfo, onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) newField(l.ring, l.name, l.start); requestIdleCallback?.(() => import('./block.js')) } })
+  map = createMap($('#map'), { still, hidden: covered, onDraft: drawInfo, onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) newField(l.ring, l.name, l.start); requestIdleCallback?.(() => import('./block.js')) } })
   window.neeru = { app, map, get block() { return block }, timeline }
 }).catch((e) => { console.error(e); notice('This browser cannot show the 3D map. Update it, or try Chrome.', 60000) })
 listFields()

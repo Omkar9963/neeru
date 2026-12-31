@@ -38,8 +38,8 @@ const STYLE = {
 }
 const poly = (ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } })
 
-export function createMap(el, { still, onDraft, onReady }) {
-  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: false }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false })
+export function createMap(el, { still, onDraft, onReady, hidden = () => false }) {
+  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: false }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false, trackResize: false })
   map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-left')
   map.doubleClickZoom.disable()
@@ -103,13 +103,18 @@ export function createMap(el, { still, onDraft, onReady }) {
 
   // Flights draw fewer pixels and no place names, so they stay smooth on small graphics chips
   const sharp = Math.min(window.devicePixelRatio || 1, 2)
+  function sharpen() { // not while the 3D field covers the map
+    if (hidden() || map.isMoving()) return
+    map.setPixelRatio(sharp); map.setLayoutProperty('names', 'visibility', 'visible')
+  }
+  const resize = () => { if (!hidden()) map.resize() }
   function fly(to) {
     if (still) { map.jumpTo(to); return Promise.resolve() }
     map.stop()
     return new Promise((done) => {
       map.setPixelRatio(1); map.setLayoutProperty('names', 'visibility', 'none')
       map.flyTo({ ...to, essential: true })
-      map.once('moveend', () => { map.setPixelRatio(sharp); map.setLayoutProperty('names', 'visibility', 'visible'); done() })
+      map.once('moveend', () => { done(); setTimeout(sharpen, 60) })
     })
   }
 
@@ -121,7 +126,7 @@ export function createMap(el, { still, onDraft, onReady }) {
     finish() { const r = points; this.cancel(); return r },
     cancel() { points = null; cursor = null; dropHandles(); map.getCanvas().style.cursor = ''; map.getSource('draft')?.setData(EMPTY) },
     get drawing() { return !!points },
-    setField, paint, stop,
+    setField, paint, stop, resize, sharpen,
     goTo(at, zoom = 16.2) { stop(); warm(at, zoom); return fly({ center: at, zoom, pitch: 0, bearing: 0, duration: 3600 }) },
     showField(ring, pad, tilt = 52) {
       stop()
