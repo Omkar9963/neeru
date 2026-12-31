@@ -364,6 +364,13 @@ import('./map.js').then(({ createMap }) => {
   map = createMap($('#map'), { still, hidden: covered, onParcel: (p) => survey.tap(p), onDraft: drawInfo, onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) newField(l.ring, l.name, l.start); requestIdleCallback?.(() => import('./block.js')) } })
   survey = createSurvey($('#survey'), { map, small, areaText, onUse: (ring, name) => newField(ring, name), onClose: () => state('start'), onError: notice })
   window.neeru = { app, map, get block() { return block }, timeline }
-}).catch((e) => { console.error(e); notice('This browser cannot show the 3D map. Update it, or try Chrome.', 60000) })
+}).catch((e) => { // no 3D graphics: the numbers still work, from a survey number, a file or a saved field
+  console.error(e); const nothing = () => {}, now = async () => {}
+  map = { map: {}, drawing: false, draw: nothing, adjust: nothing, undo: nothing, finish: () => null, cancel: nothing, setField: nothing, paint: nothing, stop: nothing, resize: nothing, sharpen: nothing, parcels: nothing, look: now, goTo: now, showField: now, center: () => [79, 16], zoom: () => 0 }
+  survey = createSurvey($('#survey'), { map, small, areaText, onUse: (ring, name) => newField(ring, name), onClose: () => state('start'), onError: notice })
+  $('#outline').disabled = $('#locate').disabled = true
+  notice('This browser cannot show the map. You can still choose a survey number or open a file. For the map, update the browser or try Chrome.', 15000)
+  const l = fromLink(); if (l) newField(l.ring, l.name, l.start)
+})
 listFields()
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => {})

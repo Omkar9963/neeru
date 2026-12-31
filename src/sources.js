@@ -64,6 +64,12 @@ async function getStored(url, signal) {
   return r.arrayBuffer()
 }
 
+// One slow picture must not hold up the rest: 15 seconds, then one more try
+async function patient(ask, signal) {
+  const limit = (ms) => (AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal, AbortSignal.timeout(ms)].filter(Boolean)) : signal)
+  try { return await ask(limit(15000)) } catch (e) { if (signal?.aborted) throw e; return ask(limit(25000)) }
+}
+
 // .npy, little endian uint16, shape (bands, h, w)
 export function readNpy(buf) {
   const v = new DataView(buf), major = v.getUint8(6)
@@ -98,10 +104,10 @@ export async function loadScenes(scenes, grid, offset, onScene, signal) {
     for (let s = queue.shift(); s; s = queue.shift()) {
       const url = `${PC}/data/v1/item/bbox/${grid.box.map((x) => x.toFixed(6)).join(',')}/${grid.w}x${grid.h}.npy?collection=sentinel-2-l2a&item=${s.id}&assets=B02&assets=B04&assets=B08&assets=SCL&asset_as_band=true`
       try {
-        const r = readScene(readNpy(await getStored(url, signal)), s, grid, offset)
+        const r = readScene(readNpy(await patient((x) => getStored(url, x), signal)), s, grid, offset)
         out.push(r); onScene?.(r, out.length, scenes.length)
       } catch (e) {
-        if (e.name === 'AbortError') throw e
+        if (signal?.aborted) throw e
         failed++; onScene?.(null, out.length, scenes.length)
       }
     }

@@ -13,7 +13,7 @@ const STYLE = {
   sources: {
     photo: {
       type: 'raster', tileSize: 256, maxzoom: 19,
-      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false'],
       attribution: 'Imagery: Esri, Maxar, Earthstar Geographics'
     },
     names: {
