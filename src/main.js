@@ -198,7 +198,7 @@ function hoverPixel(at, point, tapped) {
   if (i < 0) return
   const s = app.span, n = (l) => fmt(values(l, s)[i], digits(l, s)), part = app.grid.share[i]
   box.innerHTML = `<b>ETc ${n('etc')} mm</b><br>ET₀ ${n('eto')} mm, Kc ${n('kc')}, NDVI ${n('ndvi')}${part < 0.995 ? `<br><span>${Math.max(1, Math.round(part * 100))}% of this pixel is inside the field</span>` : ''}`
-  box.style.transform = `translate(${Math.min(point.x + 18, innerWidth - box.offsetWidth - 12)}px,${Math.max(8, point.y - box.offsetHeight - 16)}px)`
+  box.style.transform = `translate(${Math.min(point.x + 18, innerWidth - box.offsetWidth - 12)}px,${point.y - box.offsetHeight - 16 < 64 ? point.y + 22 : point.y - box.offsetHeight - 16}px)`
 }
 // A chosen pixel shows its own ETc in the chart
 function choosePixel(i, first) {
