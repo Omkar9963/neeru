@@ -64,10 +64,10 @@ export function dailyWeather(h) {
 /* ---------- Crop coefficient from NDVI, soil evaporation, root zone ---------- */
 
 export const EQUATION = { slope: 1.44, intercept: -0.1 } // Campos et al. (2010)
-const KCB_MAX = 1.15, KC_MAX = 1.2, KC_FLOODED = 1.05
+const KCB_MAX = 1.15, KC_MAX = 1.2
+export const NDVI_SOWN = 0.15 // a field on its sowing day
 const NDVI_BARE = 0.15, NDVI_FULL = 0.85, NDVI_CROP = 0.3, NDVI_GREEN = 0.4
 const ROOT_DEPTH = 0.6, DEPLETION = 0.5
-export const IMAGE_OK_DAYS = 15
 export const SPIN_UP = 15
 export const LOOKBACK = 40
 
@@ -80,34 +80,30 @@ export const SOILS = {
 
 export const kcbFromNdvi = (n, eq) => clamp(eq.slope * n + eq.intercept, 0, KCB_MAX)
 
-// days: [{ndvi, eto, rain, irrigated, auto}] in order. opt: eq, soil, soilEvap, flooded
+// One day of one place. s keeps mm missing from the top soil (de) and from the root zone (dr).
+function dayStep(s, ndvi, eto, rain, irrigated, auto, opt) {
+  const { soil } = opt, taw = soil.awc * ROOT_DEPTH, kcb = kcbFromNdvi(ndvi, opt.eq)
+  let ke = 0
+  s.de = Math.max(0, s.de - rain); s.dr = Math.max(0, s.dr - rain)
+  s.irrigated = irrigated || (auto && s.dr >= DEPLETION * taw && ndvi >= NDVI_CROP)
+  if (s.irrigated) { s.de = 0; s.dr = 0 }
+  const bare = 1 - clamp((ndvi - NDVI_BARE) / (NDVI_FULL - NDVI_BARE), 0.01, 0.99), kcMax = Math.max(KC_MAX, kcb + 0.05)
+  const kr = s.de <= soil.rew ? 1 : Math.max(0, (soil.tew - s.de) / (soil.tew - soil.rew))
+  ke = Math.min(kr * (kcMax - kcb), bare * kcMax)
+  if (eto) { ke = Math.min(ke, ((soil.tew - s.de) * bare) / eto); s.de += (ke * eto) / bare }
+  s.dr = Math.min(taw, s.dr + (kcb + ke) * (eto || 0))
+  s.kcb = kcb; s.ke = ke
+  return kcb + ke
+}
+const startState = (opt) => ({ de: 0.7 * opt.soil.tew, dr: 0, kcb: 0, ke: 0, irrigated: false })
+
+// days: [{ndvi, eto, rain, irrigated, auto}] in order. opt: eq, soil
 export function kcDaily(days, opt) {
-  const { soil } = opt
-  const taw = soil.awc * ROOT_DEPTH
-  let de = 0.7 * soil.tew, dr = 0 // mm missing from the top soil and from the root zone
+  const s = startState(opt), taw = opt.soil.awc * ROOT_DEPTH
   return days.map((x) => {
     if (x.ndvi === null) return null
-    const kcb = kcbFromNdvi(x.ndvi, opt.eq)
-    let ke = 0, irrigated = !!x.irrigated
-    de = Math.max(0, de - x.rain)
-    dr = Math.max(0, dr - x.rain)
-    if (x.auto && dr >= DEPLETION * taw && x.ndvi >= NDVI_CROP) irrigated = true
-    if (irrigated) { de = 0; dr = 0 }
-    if (opt.soilEvap) {
-      const bare = 1 - clamp((x.ndvi - NDVI_BARE) / (NDVI_FULL - NDVI_BARE), 0.01, 0.99)
-      const kcMax = Math.max(KC_MAX, kcb + 0.05)
-      const kr = de <= soil.rew ? 1 : Math.max(0, (soil.tew - de) / (soil.tew - soil.rew))
-      ke = Math.min(kr * (kcMax - kcb), bare * kcMax)
-      if (x.eto) {
-        ke = Math.min(ke, ((soil.tew - de) * bare) / x.eto)
-        de += (ke * x.eto) / bare
-      }
-    }
-    let kc = kcb + ke
-    if (opt.flooded && kc < KC_FLOODED) { ke += KC_FLOODED - kc; kc = KC_FLOODED; de = 0; dr = 0 }
-    const wetTop = 1 - de / soil.tew
-    dr = Math.min(taw, dr + kc * (x.eto || 0))
-    return { kc, kcb, ke, irrigated, empty: dr >= taw, topSoil: clamp(wetTop, 0, 1), rootZone: 1 - dr / taw }
+    const kc = dayStep(s, x.ndvi, x.eto, x.rain, !!x.irrigated, !!x.auto, opt)
+    return { kc, kcb: s.kcb, ke: s.ke, irrigated: s.irrigated, empty: s.dr >= taw, topSoil: clamp(1 - s.de / opt.soil.tew, 0, 1), rootZone: 1 - s.dr / taw }
   })
 }
 
@@ -143,62 +139,94 @@ export function pickClear(scenes) {
   return [...byDay.values()]
 }
 
+// Pixels hidden by a small cloud in an otherwise clear image take their own value from the images before and after.
+// scenes: [{day, ndvi, grid}] in order; use: pixels to keep. -> {day: value of each kept pixel}
+export function fillPixels(scenes, use) {
+  const out = scenes.map((s) => Float32Array.from(use, (i) => s.grid[i]))
+  for (let p = 0; p < use.length; p++) for (let k = 0; k < out.length; k++) {
+    if (Number.isFinite(scenes[k].grid[use[p]])) continue
+    let a = k - 1, b = k + 1
+    while (a >= 0 && !Number.isFinite(scenes[a].grid[use[p]])) a--
+    while (b < out.length && !Number.isFinite(scenes[b].grid[use[p]])) b++
+    const A = a >= 0 ? scenes[a].grid[use[p]] : null, B = b < out.length ? scenes[b].grid[use[p]] : null
+    out[k][p] = A !== null && B !== null ? A + ((B - A) * (scenes[k].day - scenes[a].day)) / (scenes[b].day - scenes[a].day) : A ?? B ?? scenes[k].ndvi
+  }
+  return Object.fromEntries(scenes.map((s, k) => [s.day, out[k]]))
+}
+
+// Images from before sowing show the last crop, so they are dropped and the season starts from bare soil
+export function fromSowing(pixels, sown, count) {
+  const days = Object.keys(pixels).map(Number).filter((d) => d >= sown).sort((a, b) => a - b), out = {}
+  const first = days.length ? pixels[days[0]] : null, n = Object.values(pixels)[0]?.length ?? count
+  if (days[0] !== sown) out[sown] = Float32Array.from({ length: n }, (_, p) => (first ? Math.min(NDVI_SOWN, first[p]) : NDVI_SOWN))
+  days.forEach((d) => { out[d] = pixels[d]; if (d === sown) out[d].fromImage = true })
+  return out
+}
+
 /* ---------- The whole calculation ---------- */
 
+export const METHOD = { eq: EQUATION, soil: 'loam', factor: [1] }
 const factorFor = (list, d) => (list.length === 12 ? list[Number(dayToIso(d).slice(5, 7)) - 1] : list[0])
 
-export function compute({ start, end, today, weather, images, site, settings, observed = {} }) {
-  const eq = settings.eq, soil = SOILS[settings.soil]
-  const opt = { eq, soil, soilEvap: settings.soilEvap !== false, flooded: !!settings.flooded }
-  const imageDays = Object.keys(images).map(Number).sort((a, b) => a - b)
+// pixels {day: NDVI of each whole pixel}. sown: day number, or null for a start and end date.
+// Irrigation days are found once for the field and used for every pixel. Field values are the mean of the pixels.
+export function compute({ start, end, today, weather, pixels, site, irrigations = [], sown = null, observed = {}, method = METHOD, count = 1 }) {
+  const opt = { eq: method.eq, soil: SOILS[method.soil] }
+  if (sown !== null) pixels = fromSowing(pixels, sown, count)
+  const imageDays = Object.keys(pixels).map(Number).sort((a, b) => a - b)
   if (!imageDays.length) throw new Error('no-images')
-  const nd = dailyNdvi(images, start - SPIN_UP, end)
-  const dates = [...(settings.irrigations || [])].sort((a, b) => a - b)
+  const images = Object.fromEntries(imageDays.map((d) => [d, mean(Array.from(pixels[d]))]))
+  const real = imageDays.filter((d) => sown === null || d !== sown || pixels[d].fromImage)
+  const d0 = start - SPIN_UP, nd = dailyNdvi(images, d0, end), dates = [...irrigations].sort((a, b) => a - b)
 
   const base = []
-  for (let d = start - SPIN_UP; d <= end; d++) {
+  for (let d = d0; d <= end; d++) {
     const w = weather[d]
-    base.push({ day: d, w, rain: w ? w.rain : 0, irrigated: dates.includes(d),
-      eto: w ? factorFor(settings.factor, d) * referenceET(w, site, dayOfYear(d)) : null })
+    base.push({ day: d, w, rain: w ? w.rain : 0, irrigated: dates.includes(d), eto: w ? factorFor(method.factor, d) * referenceET(w, site, dayOfYear(d)) : null })
   }
   const run = (key, extra) => kcDaily(base.map((x, i) => ({ ndvi: nd[x.day][key], eto: x.eto, rain: x.rain, irrigated: x.irrigated, ...extra?.(x, i) })), opt)
 
   // Crop health check: still green although rain alone would have left the root zone empty
   const rainOnly = run('final', () => ({ irrigated: false }))
   const proof = base.filter((x, i) => rainOnly[i]?.empty && images[x.day] >= NDVI_GREEN && x.day <= today).length
-  const mode = settings.irrigationMode || 'auto'
-  const auto = mode === 'yes' || (mode === 'auto' && (proof >= 2 || dates.length > 0))
-  const firstKnown = dates.length ? dates[0] : Infinity
-  const final = run('final', (x) => ({ auto: auto && x.day < firstKnown }))
-  const seen = run('seen', (x, i) => ({ irrigated: final[i].irrigated }))
+  const auto = proof >= 2 || dates.length > 0, firstKnown = dates.length ? dates[0] : Infinity
+  const field = run('final', (x) => ({ auto: auto && x.day < firstKnown }))
+  const seen = run('seen', (x, i) => ({ irrigated: field[i].irrigated }))
 
-  const days = base.map((x, i) => {
-    const n = nd[x.day], f = final[i], s = seen[i], has = x.eto !== null
+  // Every pixel, every day
+  const np = pixels[imageDays[0]].length, D = end - start + 1, kc = new Float32Array(D * np)
+  for (let p = 0; p < np; p++) {
+    const s = startState(opt)
+    for (let i = 0; i < base.length; i++) {
+      const x = base[i], n = nd[x.day], a = pixels[n.a][p], v = dayStep(s, a + (pixels[n.b][p] - a) * n.t, x.eto, x.rain, field[i].irrigated, false, opt)
+      if (i >= SPIN_UP) kc[(i - SPIN_UP) * np + p] = v
+    }
+  }
+
+  const days = base.slice(SPIN_UP).map((x, i) => {
+    const n = nd[x.day], f = field[i + SPIN_UP], s = seen[i + SPIN_UP], has = x.eto !== null
+    let k = 0; for (let p = 0; p < np; p++) k += kc[i * np + p]
+    k /= np
     return {
-      day: x.day, iso: dayToIso(x.day), ndvi: n.final, image: images[x.day] ?? null, age: n.age, blend: [n.a, n.b, n.t],
-      eto: x.eto, rain: x.rain, wind: x.w ? x.w.u2 : 1.5, tmax: x.w?.tmax ?? null, tmin: x.w?.tmin ?? null,
-      kc: f.kc, kcb: f.kcb, ke: f.ke, irrigated: f.irrigated, known: x.irrigated, topSoil: f.topSoil, rootZone: f.rootZone,
-      etc: has ? x.eto * f.kc : null, crop: has ? x.eto * f.kcb : null, soil: has ? x.eto * f.ke : null,
+      day: x.day, iso: dayToIso(x.day), das: sown === null ? null : x.day - sown, ndvi: n.final, image: real.includes(x.day), blend: [n.a, n.b, n.t],
+      eto: x.eto, kc: k, etc: has ? x.eto * k : null, rain: x.rain, wind: x.w ? x.w.u2 : 1.5,
+      irrigated: f.irrigated, known: x.irrigated, topSoil: f.topSoil, rootZone: f.rootZone, crop: has ? x.eto * f.kcb : null, soil: has ? x.eto * f.ke : null,
       etcSeen: has && s ? x.eto * s.kc : null, forecast: x.day > today, observed: observed[x.day] ?? null
     }
-  }).slice(SPIN_UP)
+  })
 
-  const past = days.filter((x) => x.day <= today && x.etc !== null)
-  const sum = (a, k) => a.reduce((s, x) => s + x[k], 0)
-  const lastImage = imageDays.filter((d) => d <= Math.min(today, end)).pop() ?? imageDays[0]
-  const pairs = past.filter((x) => x.observed !== null && x.etcSeen !== null)
-  const fitDays = pairs.filter((x) => x.eto >= 1)
+  const past = days.filter((x) => !x.forecast && x.etc !== null), sum = (a, k) => a.reduce((t, x) => t + x[k], 0)
+  const total = new Float32Array(np)
+  days.forEach((x, i) => { if (!x.forecast && x.eto !== null) for (let p = 0; p < np; p++) total[p] += x.eto * kc[i * np + p] })
+  const eto = sum(past, 'eto'), etc = sum(past, 'etc'), pairs = past.filter((x) => x.observed !== null && x.etcSeen !== null)
+  const lastImage = real.filter((d) => d <= Math.min(today, end)).pop() ?? null, firstImage = real[0] ?? null
   return {
-    days, lastImage, imageAge: Math.min(today, end) - lastImage, imageCount: imageDays.filter((d) => d >= start).length,
-    missing: days.filter((x) => x.eto === null).map((x) => x.iso),
-    total: { mm: sum(past, 'etc'), crop: sum(past, 'crop'), soil: sum(past, 'soil'), rain: sum(past, 'rain'), days: past.length },
+    days, lastImage, imageCount: real.filter((d) => d >= start && d <= end).length, missing: days.filter((x) => x.eto === null).map((x) => x.iso),
+    greenAtSowing: sown !== null && firstImage !== null && firstImage - sown <= 12 && images[firstImage] >= NDVI_GREEN ? images[firstImage] : null,
+    total: { etc, eto, kc: eto > 0 ? etc / eto : null, days: past.length, rain: sum(past, 'rain') },
+    pixels: { n: np, kc, total, ndvi: pixels },
     irrigation: { auto, proof, known: dates.length, days: past.filter((x) => x.irrigated).map((x) => x.day) },
-    check: Object.keys(observed).length ? {
-      used: pairs.length, given: Object.keys(observed).length,
-      live: skill(pairs.map((x) => x.observed), pairs.map((x) => x.etcSeen)),
-      later: skill(pairs.map((x) => x.observed), pairs.map((x) => x.etc)),
-      fit: fitEquation(fitDays.map((x) => x.ndvi), fitDays.map((x) => x.observed / x.eto))
-    } : null
+    check: Object.keys(observed).length ? { used: pairs.length, live: skill(pairs.map((x) => x.observed), pairs.map((x) => x.etcSeen)), later: skill(pairs.map((x) => x.observed), pairs.map((x) => x.etc)) } : null
   }
 }
 
@@ -213,17 +241,6 @@ export function skill(obs, sim) {
     se += (sim[i] - obs[i]) ** 2; so += (obs[i] - mo) ** 2; ss += (sim[i] - ms) ** 2; sp += (obs[i] - mo) * (sim[i] - ms)
   }
   return { n, mean: mo, bias: ms - mo, rmse: Math.sqrt(se / n), nse: so > 0 ? 1 - se / so : null, r2: so > 0 && ss > 0 ? (sp * sp) / (so * ss) : null }
-}
-
-export function fitEquation(x, y) {
-  const n = x.length
-  if (n < 10) return { reason: 'few' }
-  const range = Math.max(...x) - Math.min(...x)
-  if (range < 0.25) return { reason: 'range', range }
-  const mx = mean(x), my = mean(y)
-  let sxx = 0, sxy = 0, syy = 0
-  for (let i = 0; i < n; i++) { sxx += (x[i] - mx) ** 2; sxy += (x[i] - mx) * (y[i] - my); syy += (y[i] - my) ** 2 }
-  return { slope: sxy / sxx, intercept: my - (sxy / sxx) * mx, r2: syy > 0 ? (sxy * sxy) / (sxx * syy) : null, n }
 }
 
 // Lines or semicolon separated "2026-07-01,4.2". Returns {values: {day: mm}, bad: first unreadable text}

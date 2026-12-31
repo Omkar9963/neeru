@@ -22,7 +22,7 @@ def hours(d0,d1):
 def scenes(a,b):
     out=[]; d=b
     while d>=a:
-        if d.toordinal()%5==0: out.append(dict(id=f'S2B_{d:%Y%m%d}T051229_R019_T43PGN_x',type='Feature',properties={'datetime':f'{d}T05:12:29Z','eo:cloud_cover':(d.toordinal()*7)%80,'s2:processing_baseline':'05.11'}))
+        if d.toordinal()%5==0: out.append(dict(id=f'S2B_{d:%Y%m%d}T051229_R019_T{ZONE}PGN_x',type='Feature',properties={'datetime':f'{d}T05:12:29Z','eo:cloud_cover':(d.toordinal()*7)%80,'s2:processing_baseline':'05.11'}))
         d-=dt.timedelta(1)
     return out
 def npy(date,w,h,mode):
@@ -33,6 +33,7 @@ def npy(date,w,h,mode):
     if cloudy: blue+=.2
     a=np.stack([(blue*1e4+1000),(red*1e4+1000),(nir*1e4+1000),np.where(cloudy,9,4)*np.ones((h,w)),np.full((h,w),65535)]).astype('<u2')
     f=io.BytesIO(); np.lib.format.write_array(f,a,version=(1,0)); return f.getvalue()
+ZONE='43'
 MODE={'m':'green','fail':None}
 def route(r):
     u=r.request.url; cors={'access-control-allow-origin':'*'}

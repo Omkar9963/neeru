@@ -1,36 +1,40 @@
-# Neeru
+# Crop Water Requirement DSS
 
-How much water a field needs today. Outline a field anywhere on the map and the app works out crop water requirement (ETc) for each day of the season, for today, and for the next 7 days. The crop does not have to be known.
+Decision support system for crop water requirement. Choose a field, enter the sowing date (or a start and end date) and, if known, the irrigation dates. The app gives daily reference ET (ET0) and crop ET (ETc) for the field and for every whole 10 m Sentinel-2 pixel in it, up to today and for the next 7 days.
+
+Live: https://omkar9963.github.io/neeru/
 
 It runs entirely in the browser. There is no server, no login and no API key.
 
 ## Method
 
-ETc = (Kcb + Ke) × ET0
+ETc = (Kcb + Ke) x ET0, for each pixel and each day.
 
 | Part | How |
 |---|---|
-| ET0 | FAO-56 Penman-Monteith, from hourly ECMWF weather (Open-Meteo) |
-| Kcb | 1.44 × NDVI − 0.10 (Campos et al., 2010, Agricultural Water Management 98, 45–54), kept between 0 and 1.15 |
-| NDVI | Sentinel-2 L2A, mean of the 10 m pixels inside the outline, cloud and haze removed, joined by straight lines between images |
-| Ke | FAO-56 daily balance of the top 10 cm of soil (equations 71 to 77) |
-| Irrigation | Dates marked by the user. Without dates, a field that stays green while rain alone would have left the root zone empty is treated as irrigated |
+| ET0 | FAO-56 Penman-Monteith from hourly ECMWF weather (Open-Meteo). The weather grid is about 9 km, so ET0 is one value for the whole field |
+| Kcb | 1.44 x NDVI - 0.10 (Campos et al., 2010, Agricultural Water Management 98, 45-54), kept between 0 and 1.15 |
+| NDVI | Sentinel-2 L2A on its own 10 m UTM grid. Pixels cut by the field boundary are left out. Clouds and haze are removed and the days between images are joined by straight lines |
+| Sowing date | Images before sowing are dropped and the season starts from bare soil (NDVI 0.15) |
+| Ke | FAO-56 daily balance of the top 10 cm of soil (equations 71 to 77), loam |
+| Irrigation | Dates entered by the user. Without dates, or before the first one, a field that stays green while rain alone would have left the root zone empty is treated as irrigated |
 
-The equation, soil, irrigation rule and ET0 correction can be changed for each field.
+The field value is the mean of its pixels. Fields wider than about 950 m use larger squares of 20 m or more.
 
 ## What has been checked
 
 - ET0 code against FAO-56 Examples 17 and 18.
 - ET0 from this weather source against Coimbatore airport observations with NASA POWER solar radiation, 1,439 days from 2023 to 2026: 4.78 against 4.92 mm/day, RMSE 0.60 mm/day.
 - NDVI against Google Earth Engine for the same dates at one field: mean difference 0.000, RMSE 0.008.
+- Pixel values are the original satellite pixels, not resampled ones.
 
-**ETc has not been validated against measured ETc.** Use "Check with measurements" in the app to compare it with lysimeter, flux tower or soil moisture data. The app reports RMSE, bias, R² and NSE and can fit a local equation.
+**ETc has not been validated against measured ETc.** Use "Compare with measured ETc" in the app. It reports RMSE, bias, R2 and NSE.
 
 ## Limits
 
-- In the monsoon there can be weeks without a clear image. The last greenness is held and the app says how old it is.
-- Evaporation from standing water and seepage in flooded rice are not seen by NDVI. The flooded rice setting keeps the factor at 1.05 or more and does not add seepage.
-- Fields smaller than about a third of an acre have few 10 m pixels that are not mixed with the surroundings.
+- In the monsoon there can be weeks without a clear image. The last greenness is then held.
+- Flooded paddy: early values are too low, because NDVI does not see evaporation from standing water. Seepage is not included.
+- A field needs at least one whole 10 m pixel.
 
 ## Survey numbers
 

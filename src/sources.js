@@ -33,22 +33,24 @@ async function weatherJson(url, signal) {
   } catch (e) { if (age < 48 && !signal?.aborted) return hit.json(); throw e }
 }
 
-export async function loadWeather([lon, lat], fromDay, signal) {
+export async function loadWeather([lon, lat], fromDay, toDay, signal) {
   const q = `latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&hourly=${HOURLY}&wind_speed_unit=ms&timezone=auto`
-  const f = await weatherJson(`https://api.open-meteo.com/v1/forecast?${q}&past_days=14&forecast_days=8`, signal)
-  const recent = dailyWeather(f.hourly)
-  const today = msToDay(Date.now(), f.utc_offset_seconds)
-  let older = {}
-  if (fromDay < today - 14) {
-    const a = await weatherJson(`https://archive-api.open-meteo.com/v1/archive?${q}&start_date=${dayToIso(fromDay)}&end_date=${dayToIso(today - 10)}`, signal)
-    older = dailyWeather(a.hourly)
+  const about = msToDay(Date.now(), Math.round(lon / 15) * 3600)
+  let days = {}, info = null
+  if (fromDay < about - 13) {
+    info = await weatherJson(`https://archive-api.open-meteo.com/v1/archive?${q}&start_date=${dayToIso(fromDay)}&end_date=${dayToIso(Math.min(toDay, about - 10))}`, signal)
+    days = dailyWeather(info.hourly)
   }
-  return { days: { ...older, ...recent }, today, offset: f.utc_offset_seconds, elev: f.elevation }
+  if (toDay > about - 11) { // the last two weeks and the week ahead
+    info = await weatherJson(`https://api.open-meteo.com/v1/forecast?${q}&past_days=14&forecast_days=8`, signal)
+    days = { ...days, ...dailyWeather(info.hourly) }
+  }
+  return { days, today: msToDay(Date.now(), info.utc_offset_seconds), offset: info.utc_offset_seconds, elev: info.elevation }
 }
 
 /* ---------- Satellite: Sentinel-2 L2A through Microsoft Planetary Computer ---------- */
 
-export async function listScenes(point, fromDay, toDay, signal) {
+export async function listScenes(point, zone, fromDay, toDay, signal) {
   const body = {
     collections: ['sentinel-2-l2a'], intersects: { type: 'Point', coordinates: point }, limit: 500,
     datetime: `${dayToIso(fromDay - 1)}T00:00:00Z/${dayToIso(toDay + 1)}T00:00:00Z`,
@@ -56,8 +58,8 @@ export async function listScenes(point, fromDay, toDay, signal) {
   }
   const j = await (await get(`${PC}/stac/v1/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })).json()
   // One tile per overpass is enough: keep the least cloudy one
-  const best = new Map()
-  for (const f of j.features) {
+  const best = new Map(), own = j.features.filter((f) => Number(/_T(\d\d)/.exec(f.id)?.[1]) === zone) // tiles on the same pixel grid
+  for (const f of own.length ? own : j.features) {
     const p = f.properties, key = p.datetime.slice(0, 10), cloud = p['eo:cloud_cover'] ?? 100
     if (cloud >= 85) continue
     if (!best.has(key) || cloud < best.get(key).cloud) best.set(key, { id: f.id, time: Date.parse(p.datetime), cloud, baseline: parseFloat(p['s2:processing_baseline']) || 0 })
@@ -66,7 +68,7 @@ export async function listScenes(point, fromDay, toDay, signal) {
 }
 
 let store
-const openStore = () => (store ??= 'caches' in self ? caches.open('neeru-sentinel-1').catch(() => null) : Promise.resolve(null))
+const openStore = () => (store ??= 'caches' in self ? caches.open('neeru-sentinel-2').catch(() => null) : Promise.resolve(null))
 
 async function getStored(url, signal) {
   const c = await openStore()
@@ -92,20 +94,19 @@ export function readNpy(buf) {
   return new Uint16Array(buf.slice(start))
 }
 
-// Scene -> field mean of NDVI and blue, share of clear pixels and the NDVI of every pixel
+// Scene -> field mean of NDVI and blue, share of clear pixels and the NDVI of every pixel (no number where cloudy)
 export function readScene(px, scene, grid, offset) {
   const n = grid.w * grid.h, off = scene.baseline >= 4 ? 1000 : 0
   const ndvi = new Float32Array(n)
   for (let i = 0; i < n; i++) {
     const r = px[n + i] - off, q = px[2 * n + i] - off
-    ndvi[i] = r + q > 0 ? Math.max(-0.2, Math.min(1, (q - r) / (q + r))) : NaN
+    const s = px[3 * n + i]
+    ndvi[i] = s >= 4 && s <= 7 && r + q > 0 ? Math.max(-0.2, Math.min(1, (q - r) / (q + r))) : NaN
   }
   let clear = 0, blue = 0, sum = 0, m = 0
   for (const i of grid.use) {
-    const s = px[3 * n + i]
-    if (s >= 4 && s <= 7 && Number.isFinite(ndvi[i])) clear++
     blue += (px[i] - off) / 1e4
-    if (Number.isFinite(ndvi[i])) { sum += ndvi[i]; m++ }
+    if (Number.isFinite(ndvi[i])) { clear++; sum += ndvi[i]; m++ }
   }
   return { id: scene.id, day: msToDay(scene.time, offset), clear: clear / grid.use.length, blue: blue / grid.use.length, ndvi: m ? sum / m : NaN, grid: ndvi }
 }
@@ -115,7 +116,7 @@ export async function loadScenes(scenes, grid, offset, onScene, signal) {
   let failed = 0
   const work = async () => {
     for (let s = queue.shift(); s; s = queue.shift()) {
-      const url = `${PC}/data/v1/item/bbox/${grid.box.map((x) => x.toFixed(6)).join(',')}/${grid.w}x${grid.h}.npy?collection=sentinel-2-l2a&item=${s.id}&assets=B02&assets=B04&assets=B08&assets=SCL&asset_as_band=true`
+      const url = `${PC}/data/v1/item/bbox/${grid.utm.join(',')}/${grid.w}x${grid.h}.npy?collection=sentinel-2-l2a&item=${s.id}&assets=B02&assets=B04&assets=B08&assets=SCL&asset_as_band=true&coord_crs=EPSG:${grid.epsg}&dst_crs=EPSG:${grid.epsg}`
       try {
         const r = readScene(readNpy(await patient((x) => getStored(url, x), signal)), s, grid, offset)
         out.push(r); onScene?.(r, out.length, scenes.length)

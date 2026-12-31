@@ -1,5 +1,5 @@
 // Keeps the app's own files so it opens at once. Satellite and weather data always come from the network.
-const NAME = 'neeru-app-2'
+const NAME = 'neeru-app-3'
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n.startsWith('neeru-app-') && n !== NAME).map((n) => caches.delete(n)))).then(() => self.clients.claim())))
 self.addEventListener('fetch', (e) => {

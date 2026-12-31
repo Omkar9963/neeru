@@ -164,7 +164,7 @@ export function createBlock(canvas, { still = false, small = false } = {}) {
     for (let r = -Math.ceil(9 / row); r <= 9 / row; r++) for (let k = -Math.ceil(9 / step); k <= 9 / step; k++) {
       const a = k * step + (rnd() - 0.5) * step * 0.7, b = r * row + (rnd() - 0.5) * row * 0.22
       const p = [a * ca - b * sa, a * sa + b * ca]
-      if (inside(p, ring)) at.push(p)
+      if (inside(p, field.ring) && field.grid.field[field.cellOf(p[0], p[1])]) at.push(p) // plants stand on whole pixels only
     }
     // shuffled, so that a lower instance count thins the field evenly
     for (let i = at.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1));[at[i], at[j]] = [at[j], at[i]] }

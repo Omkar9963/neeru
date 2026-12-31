@@ -1,4 +1,6 @@
 // Field outlines. A ring is an array of [lon, lat] without the closing point.
+import { toUtm, fromUtm, zoneOf, epsgOf } from './utm.js'
+
 const R = 6371008.8, RAD = Math.PI / 180
 
 export function ringBox(ring) {
@@ -24,11 +26,6 @@ export function centroid(ring) {
   if (Math.abs(a) < 1e-16) { const b = ringBox(ring); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }
   return [x0 + x / (3 * a), y0 + y / (3 * a)]
 }
-// Metres east and north of an origin
-export function toLocal(ring, origin) {
-  const kx = R * RAD * Math.cos(origin[1] * RAD), ky = R * RAD
-  return ring.map(([lon, lat]) => [(lon - origin[0]) * kx, (lat - origin[1]) * ky])
-}
 export function inside(p, poly) {
   let c = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -36,15 +33,6 @@ export function inside(p, poly) {
     if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c
   }
   return c
-}
-export function edgeDistance(p, poly) {
-  let best = Infinity
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i], b = poly[(i + 1) % poly.length], dx = b[0] - a[0], dy = b[1] - a[1]
-    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)))
-    best = Math.min(best, Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy))
-  }
-  return best
 }
 export function crosses(ring) {
   const o = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
@@ -57,26 +45,42 @@ export function crosses(ring) {
   return false
 }
 
-// 10 m pixel grid over the field: size, box, which pixels lie in the field and which are clear of its edge
+// The satellite's own 10 m pixels over the field (larger squares above 960 m). Only whole pixels count:
+// a pixel that the boundary cuts is left out.
 export function fieldGrid(ring, maxSide = 96) {
-  const origin = centroid(ring), local = toLocal(ring, origin)
-  const xs = local.map((p) => p[0]), ys = local.map((p) => p[1])
-  const pad = 8
-  const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad
-  const cell = Math.max(10, (x1 - x0) / maxSide, (y1 - y0) / maxSide)
-  const w = Math.max(3, Math.ceil((x1 - x0) / cell)), h = Math.max(3, Math.ceil((y1 - y0) / cell))
-  const kx = R * RAD * Math.cos(origin[1] * RAD), ky = R * RAD
-  const box = [origin[0] + x0 / kx, origin[1] + y1 / ky - (h * cell) / ky, origin[0] + (x0 + w * cell) / kx, origin[1] + y1 / ky]
-  const field = new Uint8Array(w * h), core = []
-  const all = []
+  const [lon, lat] = centroid(ring), zone = zoneOf(lon), south = lat < 0, u = ring.map((p) => toUtm(p, zone, south))
+  const xs = u.map((p) => p[0]), ys = u.map((p) => p[1]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys)
+  const cell = 10 * Math.max(1, Math.ceil((Math.max(X1 - X0, Y1 - Y0) + 20) / 10 / maxSide))
+  const left = Math.floor(X0 / cell) * cell, top = Math.ceil(Y1 / cell) * cell
+  const w = Math.max(1, Math.ceil((X1 - left) / cell)), h = Math.max(1, Math.ceil((top - Y0) / cell))
+  const o = [left + (w * cell) / 2, top - (h * cell) / 2], local = u.map((p) => [p[0] - o[0], p[1] - o[1]])
+  const x0 = left - o[0], y1 = top - o[1], field = new Uint8Array(w * h), use = []
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
-    const p = [x0 + (c + 0.5) * cell, y1 - (r + 0.5) * cell]
-    if (!inside(p, local)) continue
-    field[r * w + c] = 1; all.push(r * w + c)
-    if (edgeDistance(p, local) >= Math.min(9, cell * 0.9)) core.push(r * w + c)
+    if (!wholeSquare(x0 + c * cell, y1 - (r + 1) * cell, cell, local)) continue
+    field[r * w + c] = 1; use.push(r * w + c)
   }
-  const use = core.length >= 6 ? core : all.length ? all : [Math.floor(h / 2) * w + Math.floor(w / 2)]
-  return { origin, local, x0, y1, cell, w, h, box, field, use, clean: core.length }
+  const corner = (c, r) => fromUtm([left + c * cell, top - r * cell], zone, south)
+  return { zone, south, epsg: epsgOf(zone, south), origin: o, local, x0, y1, cell, w, h, field, use,
+    utm: [left, top - h * cell, left + w * cell, top], corners: [corner(0, 0), corner(w, 0), corner(w, h), corner(0, h)], corner }
+}
+function wholeSquare(x, y, a, poly) {
+  const e = 0.01, q = [[x + e, y + e], [x + a - e, y + e], [x + a - e, y + a - e], [x + e, y + a - e]]
+  if (!q.every((p) => inside(p, poly))) return false
+  for (let i = 0; i < poly.length; i++) if (cutsBox(poly[i], poly[(i + 1) % poly.length], x + e, y + e, x + a - e, y + a - e)) return false
+  return true
+}
+function cutsBox([ax, ay], [bx, by], x0, y0, x1, y1) { // Liang-Barsky
+  let t0 = 0, t1 = 1; const dx = bx - ax, dy = by - ay
+  for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
+    if (p === 0) { if (q < 0) return false; continue }
+    const t = q / p; if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t } else { if (t < t0) return false; if (t < t1) t1 = t }
+  }
+  return t0 < t1
+}
+// Position in grid.use of the pixel under a point, or -1
+export function pixelAt(grid, lonlat) {
+  const [x, y] = toUtm(lonlat, grid.zone, grid.south), c = Math.floor((x - grid.utm[0]) / grid.cell), r = Math.floor((grid.utm[3] - y) / grid.cell)
+  return c < 0 || r < 0 || c >= grid.w || r >= grid.h ? -1 : grid.use.indexOf(r * grid.w + c)
 }
 
 // GeoJSON, KML text -> ring of the largest polygon

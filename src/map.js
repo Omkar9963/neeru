@@ -44,7 +44,7 @@ const STYLE = {
 }
 const poly = (ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } })
 
-export function createMap(el, { still, onDraft, onReady, onParcel, hidden = () => false }) {
+export function createMap(el, { still, onDraft, onReady, onParcel, onMove, hidden = () => false }) {
   const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: false }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false, trackResize: false })
   map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-left')
@@ -82,6 +82,7 @@ export function createMap(el, { still, onDraft, onReady, onParcel, hidden = () =
     if (near(e)) { onDraft({ close: true }); return }
     points.push([e.lngLat.lng, e.lngLat.lat]); cursor = null; show()
   })
+  map.on('mousemove', (e) => onMove?.([e.lngLat.lng, e.lngLat.lat], e.point)); map.on('mouseout', () => onMove?.(null)); map.on('click', (e) => onMove?.([e.lngLat.lng, e.lngLat.lat], e.point))
   map.on('mousemove', (e) => { if (points?.length && !handles.length) { cursor = [e.lngLat.lng, e.lngLat.lat]; map.getCanvas().style.cursor = near(e) ? 'pointer' : 'crosshair'; show() } })
 
   const dropHandles = () => { handles.forEach((m) => m.remove()); handles = [] }
@@ -136,12 +137,12 @@ export function createMap(el, { still, onDraft, onReady, onParcel, hidden = () =
     get drawing() { return !!points },
     setField, paint, stop, resize, sharpen,
     goTo(at, zoom = 16.2) { stop(); warm(at, zoom); return fly({ center: at, zoom, pitch: 0, bearing: 0, duration: 3600 }) },
-    showField(ring, pad, tilt = 52) {
+    showField(ring, pad) {
       stop()
-      const b = ringBox(ring), cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pad, maxZoom: 18 })
+      const b = ringBox(ring), box = [[b[0], b[1]], [b[2], b[3]]], cam = map.cameraForBounds(box, { padding: pad, maxZoom: 19.4 }) || map.cameraForBounds(box, { padding: 20, maxZoom: 19.4 })
       if (!cam) return Promise.resolve()
-      warm([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], cam.zoom - 0.5)
-      return fly({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: Math.abs(map.getZoom() - cam.zoom) < 3 ? 1200 : 3200 })
+      warm([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], cam.zoom)
+      return fly({ ...cam, pitch: 0, bearing: 0, duration: Math.abs(map.getZoom() - cam.zoom) < 3 ? 900 : 3200 })
     },
     // Survey map: rings with their survey numbers, or nothing
     parcels(rings, numbers = []) {
@@ -162,15 +163,14 @@ export function createMap(el, { still, onDraft, onReady, onParcel, hidden = () =
   }
 
   function setField(ring) { map.getSource('field')?.setData(ring ? poly(ring) : EMPTY); if (!ring) paint(null) }
-  // Picture of the greenness of one day, laid over the field
-  function paint(canvas, box) {
-    if (!canvas) { if (map.getLayer('green')) map.removeLayer('green'); if (map.getSource('green')) map.removeSource('green'); return }
-    const url = canvas.toDataURL(), coordinates = [[box[0], box[3]], [box[2], box[3]], [box[2], box[1]], [box[0], box[1]]]
-    const s = map.getSource('green')
+  // Picture of the pixel values, laid on the exact corners of the pixel grid
+  function paint(canvas, coordinates) {
+    if (!canvas) { if (map.getLayer('pixels')) map.removeLayer('pixels'); if (map.getSource('pixels')) map.removeSource('pixels'); return }
+    const url = canvas.toDataURL(), s = map.getSource('pixels')
     if (s) s.updateImage({ url, coordinates })
     else {
-      map.addSource('green', { type: 'image', url, coordinates })
-      map.addLayer({ id: 'green', type: 'raster', source: 'green', paint: { 'raster-opacity': 0.82, 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, 'field-line-under')
+      map.addSource('pixels', { type: 'image', url, coordinates })
+      map.addLayer({ id: 'pixels', type: 'raster', source: 'pixels', paint: { 'raster-fade-duration': 0, 'raster-opacity': 0.94 } }, 'field-line-under')
     }
   }
 }

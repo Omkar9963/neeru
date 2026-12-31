@@ -3,68 +3,67 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Neeru: how much water a field needs today</title>
-<meta name="description" content="Outline any field and see how much water its crop needs today, from Sentinel-2 satellite images and ECMWF weather. No crop name needed.">
+<title>Crop Water Requirement DSS</title>
+<meta name="description" content="Decision support system for crop water requirement: daily ET0 and ETc for every 10 m satellite pixel of a field, from sowing date to today.">
 <meta name="theme-color" content="#5f7d8b">
-<meta property="og:title" content="Neeru: how much water a field needs today">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
 </head>
-<body data-state="start">
-<div id="app">
-  <main id="stage" aria-label="Field view">
-    <div id="map"></div>
-    <div id="land"><canvas id="block" tabindex="0" aria-label="3D view of the field. Drag to turn it."></canvas>
-      <div id="tags" aria-hidden="true"><div class="tag" id="tagTop"><b></b><span></span></div><div class="tag" id="tagRoot"><b></b><span></span></div></div>
-      <div id="pixel" hidden></div>
-    </div>
-    <header>
-      <a class="mark" href="./" id="home"><span lang="te">నీరు</span><span>Neeru</span></a>
-      <form id="search" role="search" autocomplete="off">
-        <input id="place" type="search" placeholder="Village, town or coordinates" aria-label="Find a place" aria-controls="places">
-        <ul id="places" hidden></ul>
-      </form>
-      <div class="switch" id="view" role="group" aria-label="View"><button data-view="field" aria-pressed="true">Field</button><button data-view="map" aria-pressed="false">Map</button></div>
-    </header>
+<body data-state="start" data-view="map">
+<main id="stage" aria-label="Map">
+  <div id="map"></div>
+  <div id="land"><canvas id="block" tabindex="0" aria-label="3D view of the field. Drag to turn it."></canvas>
+    <div id="tags" aria-hidden="true"><div class="tag" id="tagTop"><b>Top soil</b><span></span></div><div class="tag" id="tagRoot"><b>Root zone</b><span></span></div></div>
+  </div>
+  <header>
+    <a class="mark" href="./" id="home"><img src="./icon.svg" alt="" width="30" height="30"><span>Crop Water Requirement DSS</span></a>
+    <form id="search" role="search" autocomplete="off">
+      <input id="place" type="search" placeholder="Village, town or coordinates" aria-label="Find a place" aria-controls="places">
+      <ul id="places" hidden></ul>
+    </form>
+    <div class="switch" id="view" role="group" aria-label="View"><button data-view="map" aria-pressed="true">Pixels</button><button data-view="field" aria-pressed="false">3D field</button></div>
+  </header>
 
-    <section id="start">
-      <h1>How much water does your field need today?</h1>
-      <p>Outline it on the map. You don’t have to know the crop: satellites read how green the field is, and the weather does the rest.</p>
-      <div class="row"><button class="primary" id="outline">Outline a field</button><button id="bySurvey">Choose a survey number</button></div>
-      <div class="links"><button class="link" id="locate">Go to my location</button><button class="link" id="open">Open a file</button><button class="link" id="example">Try a field at TNAU, Coimbatore</button></div>
-      <div id="saved" hidden><h2>Your fields</h2><ul></ul></div>
-      <input type="file" id="file" accept=".geojson,.json,.kml" hidden>
-    </section>
-
-    <section id="survey" hidden aria-label="Choose a survey number"></section>
-
-    <section id="drawbar" hidden aria-live="polite">
-      <p id="drawtext"></p>
-      <div class="row"><button class="primary" id="finish" disabled>Use this field</button><button id="undo">Undo corner</button><button id="cancel">Cancel</button></div>
-    </section>
-
-    <section id="reading" hidden aria-live="polite">
-      <h1>Reading the field</h1>
-      <p id="readtext"></p>
-      <div id="passes"></div>
-      <button class="link" id="stop">Cancel</button>
-    </section>
-
-    <div id="notice" role="status" hidden></div>
-  </main>
-
-  <aside id="panel" aria-label="Water needed"></aside>
-
-  <section id="time" aria-label="Season">
-    <button id="play" aria-label="Play the season"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="tri" d="M7 4.5v15l12.5-7.5z"/><path class="bars" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
-    <canvas id="strip" tabindex="0" role="slider" aria-label="Day" aria-valuemin="0"></canvas>
-    <ul class="key" aria-hidden="true"><li class="k-crop">Crop</li><li class="k-soil">Wet soil</li><li class="k-ref">Reference ET</li><li class="k-rain">Rain</li><li class="k-pass">Clear image</li><li class="k-irr">Irrigation</li></ul>
+  <section id="start" class="sheet">
+    <h1>Crop water requirement</h1>
+    <p>Daily reference ET (ET₀) and crop ET (ETc) for every 10 m satellite pixel of a field. Choose the field to begin.</p>
+    <div class="row"><button class="primary" id="outline">Outline a field</button><button id="bySurvey">Choose a survey number</button></div>
+    <div class="links"><button class="link" id="locate">Go to my location</button><button class="link" id="open">Open a file</button><button class="link" id="example">Try a field at TNAU, Coimbatore</button></div>
+    <div id="saved" hidden><h2>Saved fields</h2><ul></ul></div>
+    <input type="file" id="file" accept=".geojson,.json,.kml" hidden>
   </section>
+  <section id="survey" class="sheet" hidden aria-label="Choose a survey number"></section>
+  <section id="drawbar" class="sheet" hidden aria-live="polite">
+    <p id="drawtext"></p>
+    <div class="row"><button class="primary" id="finish" disabled>Use this field</button><button id="undo">Undo corner</button><button id="cancel">Cancel</button></div>
+  </section>
+  <section id="setup" class="sheet" hidden aria-label="Crop period and irrigation"></section>
+  <section id="reading" class="sheet" hidden aria-live="polite">
+    <h1>Calculating</h1><p id="readtext"></p><div id="passes"></div><button class="link" id="stop">Cancel</button>
+  </section>
+
+  <section id="layers" aria-label="Pixel map">
+    <div class="switch dark" id="layer" role="group" aria-label="Layer"><button data-layer="etc">ETc</button><button data-layer="eto">ET₀</button><button data-layer="kc">Kc</button><button data-layer="ndvi">NDVI</button></div>
+    <div class="switch dark" id="span" role="group" aria-label="Time"><button data-span="total">Whole period</button><button data-span="day">Chosen day</button></div>
+    <p id="layername"></p><div id="ramp"><i></i><span></span><span></span></div><p id="layernote" class="note"></p>
+  </section>
+  <div id="pixel" hidden></div>
+  <div id="notice" role="status" hidden></div>
+</main>
+
+<div id="dock">
+  <section id="time" aria-label="Daily ET₀ and ETc">
+    <div class="charthead"><button id="play" aria-label="Play the season"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="tri" d="M7 4.5v15l12.5-7.5z"/><path class="bars" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
+      <h2>Daily ET₀ and ETc, mm</h2><p id="chartday"></p><ul><li class="k-eto">ET₀ <b id="dEto"></b></li><li class="k-etc">ETc <b id="dEtc"></b></li><li class="k-obs" hidden>Measured</li></ul></div>
+    <canvas id="strip" tabindex="0" role="slider" aria-label="Day" aria-valuemin="0"></canvas>
+    <div id="tip" hidden></div>
+  </section>
+  <aside id="panel" aria-label="Results"></aside>
 </div>
 
-<dialog id="settings"><form method="dialog"></form></dialog>
 <dialog id="check"><form method="dialog"></form></dialog>
+<article id="report-page" aria-hidden="true"></article>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>
