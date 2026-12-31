@@ -61,7 +61,7 @@ async function openField(f) {
   app.field = f; app.grid = fieldGrid(f.ring); app.data = null
   history.replaceState(null, '', '#' + link(f))
   state('reading'); map.setField(f.ring)
-  map.showField(f.ring, small ? 60 : 120)
+  const landed = map.showField(f.ring, small ? 60 : 120)
   $('#passes').replaceChildren()
   const say = { weather: 'Weather: asking', passes: 'Satellite passes: asking' }
   const tell = () => { $('#readtext').textContent = `${say.weather}. ${say.passes}.` }
@@ -90,6 +90,8 @@ async function openField(f) {
       passes: scenes.map((s) => ({ day: s.day, ndvi: s.ndvi, kept: keptIds.has(s.id) }))
     }
     if (!f.start) f.start = E.dayToIso(app.data.start)
+    await landed // the block takes the place of the outline on the map
+    if (signal.aborted) return
     if (!block) {
       const { createBlock } = await lift
       if (signal.aborted) return

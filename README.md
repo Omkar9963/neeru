@@ -34,7 +34,7 @@ The equation, soil, irrigation rule and ET0 correction can be changed for each f
 
 ## Data
 
-Copernicus Sentinel-2 through Microsoft Planetary Computer. Weather from Open-Meteo (CC BY 4.0, free for non-commercial use). Imagery from Esri, Maxar and Earthstar Geographics. Terrain from Mapzen on AWS. Place search from Photon, using OpenStreetMap.
+Copernicus Sentinel-2 through Microsoft Planetary Computer. Weather from Open-Meteo (CC BY 4.0, free for non-commercial use). Imagery from Esri, Maxar and Earthstar Geographics. Place search from Photon, using OpenStreetMap.
 
 ## Work on it
 

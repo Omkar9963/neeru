@@ -20,10 +20,6 @@ const STYLE = {
       type: 'raster', tileSize: 256, maxzoom: 19,
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}']
     },
-    height: {
-      type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 13,
-      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], attribution: 'Terrain: Mapzen, AWS'
-    },
     field: { type: 'geojson', data: EMPTY },
     draft: { type: 'geojson', data: EMPTY }
   },
@@ -43,7 +39,7 @@ const STYLE = {
 const poly = (ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } })
 
 export function createMap(el, { still, onDraft, onReady }) {
-  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false })
+  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: false }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false })
   map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-left')
   map.doubleClickZoom.disable()
@@ -54,7 +50,6 @@ export function createMap(el, { still, onDraft, onReady }) {
   for (const e of ['mousedown', 'touchstart', 'wheel']) map.on(e, stop)
   const turn = () => { if (!turning) return; const c = map.getCenter(); map.jumpTo({ center: [c.lng + 0.045, c.lat] }); requestAnimationFrame(turn) }
   map.on('load', () => {
-    if (map.getSource('height')) map.setTerrain({ source: 'height', exaggeration: 1.25 })
     if (el.clientWidth < 820) { const a = el.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open') }
     requestAnimationFrame(turn); onReady?.()
   })
@@ -106,6 +101,18 @@ export function createMap(el, { still, onDraft, onReady }) {
     }
   }
 
+  // Flights draw fewer pixels and no place names, so they stay smooth on small graphics chips
+  const sharp = Math.min(window.devicePixelRatio || 1, 2)
+  function fly(to) {
+    if (still) { map.jumpTo(to); return Promise.resolve() }
+    map.stop()
+    return new Promise((done) => {
+      map.setPixelRatio(1); map.setLayoutProperty('names', 'visibility', 'none')
+      map.flyTo({ ...to, essential: true })
+      map.once('moveend', () => { map.setPixelRatio(sharp); map.setLayoutProperty('names', 'visibility', 'visible'); done() })
+    })
+  }
+
   return {
     map,
     draw() { stop(); points = []; cursor = null; dropHandles(); setField(null); map.getCanvas().style.cursor = 'crosshair'; show() },
@@ -115,13 +122,13 @@ export function createMap(el, { still, onDraft, onReady }) {
     cancel() { points = null; cursor = null; dropHandles(); map.getCanvas().style.cursor = ''; map.getSource('draft')?.setData(EMPTY) },
     get drawing() { return !!points },
     setField, paint, stop,
-    goTo(at, zoom = 16.2) { stop(); warm(at, zoom); map.flyTo({ center: at, zoom, pitch: 0, bearing: 0, duration: still ? 0 : 3800, essential: true }) },
+    goTo(at, zoom = 16.2) { stop(); warm(at, zoom); return fly({ center: at, zoom, pitch: 0, bearing: 0, duration: 3600 }) },
     showField(ring, pad, tilt = 52) {
       stop()
       const b = ringBox(ring), cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pad, maxZoom: 18 })
-      if (!cam) return
+      if (!cam) return Promise.resolve()
       warm([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], cam.zoom - 0.5)
-      map.flyTo({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: still ? 0 : Math.abs(map.getZoom() - cam.zoom) < 3 ? 1200 : 4200, essential: true })
+      return fly({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: Math.abs(map.getZoom() - cam.zoom) < 3 ? 1200 : 3200 })
     },
     center: () => { const c = map.getCenter(); return [c.lng, c.lat] },
     zoom: () => map.getZoom()
