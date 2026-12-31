@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Neeru: how much water a field needs today</title>
+<meta name="description" content="Outline any field and see how much water its crop needs today, from Sentinel-2 satellite images and ECMWF weather. No crop name needed.">
+<meta name="theme-color" content="#5f7d8b">
+<meta property="og:title" content="Neeru: how much water a field needs today">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-192.png">
+</head>
+<body data-state="start">
+<div id="app">
+  <main id="stage" aria-label="Field view">
+    <div id="map"></div>
+    <div id="land"><canvas id="block" tabindex="0" aria-label="3D view of the field. Drag to turn it."></canvas>
+      <div id="tags" aria-hidden="true"><div class="tag" id="tagTop"><b></b><span></span></div><div class="tag" id="tagRoot"><b></b><span></span></div></div>
+      <div id="pixel" hidden></div>
+    </div>
+    <header>
+      <a class="mark" href="./" id="home"><span lang="te">నీరు</span><span>Neeru</span></a>
+      <form id="search" role="search" autocomplete="off">
+        <input id="place" type="search" placeholder="Village, town or coordinates" aria-label="Find a place" aria-controls="places">
+        <ul id="places" hidden></ul>
+      </form>
+      <div class="switch" id="view" role="group" aria-label="View"><button data-view="field" aria-pressed="true">Field</button><button data-view="map" aria-pressed="false">Map</button></div>
+    </header>
+
+    <section id="start">
+      <h1>How much water does your field need today?</h1>
+      <p>Outline it on the map. You don’t have to know the crop: satellites read how green the field is, and the weather does the rest.</p>
+      <div class="row"><button class="primary" id="outline">Outline a field</button><button id="locate">Go to my location</button><button id="open">Open a file</button></div>
+      <button class="link" id="example">Try a field at TNAU, Coimbatore</button>
+      <div id="saved" hidden><h2>Your fields</h2><ul></ul></div>
+      <input type="file" id="file" accept=".geojson,.json,.kml" hidden>
+    </section>
+
+    <section id="drawbar" hidden aria-live="polite">
+      <p id="drawtext"></p>
+      <div class="row"><button class="primary" id="finish" disabled>Use this field</button><button id="undo">Undo corner</button><button id="cancel">Cancel</button></div>
+    </section>
+
+    <section id="reading" hidden aria-live="polite">
+      <h1>Reading the field</h1>
+      <p id="readtext"></p>
+      <div id="passes"></div>
+      <button class="link" id="stop">Cancel</button>
+    </section>
+
+    <div id="notice" role="status" hidden></div>
+  </main>
+
+  <aside id="panel" aria-label="Water needed"></aside>
+
+  <section id="time" aria-label="Season">
+    <button id="play" aria-label="Play the season"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="tri" d="M7 4.5v15l12.5-7.5z"/><path class="bars" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
+    <canvas id="strip" tabindex="0" role="slider" aria-label="Day" aria-valuemin="0"></canvas>
+    <ul class="key" aria-hidden="true"><li class="k-crop">Crop</li><li class="k-soil">Wet soil</li><li class="k-ref">Reference ET</li><li class="k-rain">Rain</li><li class="k-pass">Clear image</li><li class="k-irr">Irrigation</li></ul>
+  </section>
+</div>
+
+<dialog id="settings"><form method="dialog"></form></dialog>
+<dialog id="check"><form method="dialog"></form></dialog>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

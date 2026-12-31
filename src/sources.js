@@ -1,0 +1,127 @@
+// Everything that comes over the network. No keys, no server of our own.
+import { dailyWeather, isoToDay, dayToIso, msToDay } from './engine.js'
+
+const PC = 'https://planetarycomputer.microsoft.com/api'
+const HOURLY = 'temperature_2m,dew_point_2m,wind_speed_10m,shortwave_radiation,precipitation'
+
+async function get(url, options = {}, tries = 3) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, options)
+      if (r.ok) return r
+      if (r.status < 500 && r.status !== 429) throw Object.assign(new Error('HTTP ' + r.status), { final: true })
+      throw new Error('HTTP ' + r.status)
+    } catch (e) {
+      if (e.name === 'AbortError' || e.final || i >= tries - 1) throw e
+      await new Promise((ok) => setTimeout(ok, 500 * 2 ** i))
+    }
+  }
+}
+
+/* ---------- Weather: ECMWF through Open-Meteo ---------- */
+
+export async function loadWeather([lon, lat], fromDay, signal) {
+  const q = `latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&hourly=${HOURLY}&wind_speed_unit=ms&timezone=auto`
+  const f = await (await get(`https://api.open-meteo.com/v1/forecast?${q}&past_days=14&forecast_days=8`, { signal })).json()
+  const recent = dailyWeather(f.hourly)
+  const today = msToDay(Date.now(), f.utc_offset_seconds)
+  let older = {}
+  if (fromDay < today - 14) {
+    const a = await (await get(`https://archive-api.open-meteo.com/v1/archive?${q}&start_date=${dayToIso(fromDay)}&end_date=${dayToIso(today - 10)}`, { signal })).json()
+    older = dailyWeather(a.hourly)
+  }
+  return { days: { ...older, ...recent }, today, offset: f.utc_offset_seconds, elev: f.elevation }
+}
+
+/* ---------- Satellite: Sentinel-2 L2A through Microsoft Planetary Computer ---------- */
+
+export async function listScenes(point, fromDay, toDay, signal) {
+  const body = {
+    collections: ['sentinel-2-l2a'], intersects: { type: 'Point', coordinates: point }, limit: 500,
+    datetime: `${dayToIso(fromDay - 1)}T00:00:00Z/${dayToIso(toDay + 1)}T00:00:00Z`,
+    fields: { include: ['id', 'properties.datetime', 'properties.eo:cloud_cover', 'properties.s2:processing_baseline'], exclude: ['links', 'assets', 'geometry', 'bbox'] }
+  }
+  const j = await (await get(`${PC}/stac/v1/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })).json()
+  // One tile per overpass is enough: keep the least cloudy one
+  const best = new Map()
+  for (const f of j.features) {
+    const p = f.properties, key = p.datetime.slice(0, 10), cloud = p['eo:cloud_cover'] ?? 100
+    if (cloud >= 85) continue
+    if (!best.has(key) || cloud < best.get(key).cloud) best.set(key, { id: f.id, time: Date.parse(p.datetime), cloud, baseline: parseFloat(p['s2:processing_baseline']) || 0 })
+  }
+  return [...best.values()].sort((a, b) => b.time - a.time)
+}
+
+let store
+const openStore = () => (store ??= 'caches' in self ? caches.open('neeru-sentinel-1').catch(() => null) : Promise.resolve(null))
+
+async function getStored(url, signal) {
+  const c = await openStore()
+  const hit = c && await c.match(url)
+  if (hit) return hit.arrayBuffer()
+  const r = await get(url, { signal })
+  if (c) c.put(url, r.clone()).catch(() => {})
+  return r.arrayBuffer()
+}
+
+// .npy, little endian uint16, shape (bands, h, w)
+export function readNpy(buf) {
+  const v = new DataView(buf), major = v.getUint8(6)
+  const start = major === 1 ? 10 + v.getUint16(8, true) : 12 + v.getUint32(8, true)
+  const head = new TextDecoder('latin1').decode(new Uint8Array(buf, 8, start - 8))
+  if (!/<u2/.test(head)) throw new Error('Unexpected image format')
+  return new Uint16Array(buf.slice(start))
+}
+
+// Scene -> field mean of NDVI and blue, share of clear pixels and the NDVI of every pixel
+export function readScene(px, scene, grid, offset) {
+  const n = grid.w * grid.h, off = scene.baseline >= 4 ? 1000 : 0
+  const ndvi = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    const r = px[n + i] - off, q = px[2 * n + i] - off
+    ndvi[i] = r + q > 0 ? Math.max(-0.2, Math.min(1, (q - r) / (q + r))) : NaN
+  }
+  let clear = 0, blue = 0, sum = 0, m = 0
+  for (const i of grid.use) {
+    const s = px[3 * n + i]
+    if (s >= 4 && s <= 7 && Number.isFinite(ndvi[i])) clear++
+    blue += (px[i] - off) / 1e4
+    if (Number.isFinite(ndvi[i])) { sum += ndvi[i]; m++ }
+  }
+  return { id: scene.id, day: msToDay(scene.time, offset), clear: clear / grid.use.length, blue: blue / grid.use.length, ndvi: m ? sum / m : NaN, grid: ndvi }
+}
+
+export async function loadScenes(scenes, grid, offset, onScene, signal) {
+  const queue = scenes.slice(), out = []
+  let failed = 0
+  const work = async () => {
+    for (let s = queue.shift(); s; s = queue.shift()) {
+      const url = `${PC}/data/v1/item/bbox/${grid.box.map((x) => x.toFixed(6)).join(',')}/${grid.w}x${grid.h}.npy?collection=sentinel-2-l2a&item=${s.id}&assets=B02&assets=B04&assets=B08&assets=SCL&asset_as_band=true`
+      try {
+        const r = readScene(readNpy(await getStored(url, signal)), s, grid, offset)
+        out.push(r); onScene?.(r, out.length, scenes.length)
+      } catch (e) {
+        if (e.name === 'AbortError') throw e
+        failed++; onScene?.(null, out.length, scenes.length)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 10 }, work))
+  if (scenes.length && failed > scenes.length / 2) throw new Error('satellite')
+  return { scenes: out, failed }
+}
+
+/* ---------- Place search ---------- */
+
+export async function findPlace(text, near, signal) {
+  const m = text.trim().match(/^(-?\d{1,2}(?:\.\d+)?)[\s,]+(-?\d{1,3}(?:\.\d+)?)$/)
+  if (m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) return [{ name: `${m[1]}, ${m[2]}`, detail: 'Coordinates', at: [+m[2], +m[1]] }]
+  const bias = near ? `&lon=${near[0].toFixed(2)}&lat=${near[1].toFixed(2)}` : ''
+  const j = await (await get(`https://photon.komoot.io/api/?limit=5&lang=en&q=${encodeURIComponent(text)}${bias}`, { signal }, 2)).json()
+  return j.features.map((f) => ({
+    name: f.properties.name || f.properties.street || text,
+    detail: [f.properties.district || f.properties.county, f.properties.state, f.properties.country].filter(Boolean).join(', '),
+    at: f.geometry.coordinates
+  }))
+}
+export { isoToDay }

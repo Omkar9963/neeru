@@ -1,0 +1,126 @@
+import { Map as GlMap, Marker, NavigationControl, AttributionControl, setWorkerUrl } from 'maplibre-gl'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import { ringBox, areaM2, crosses } from './geo.js'
+
+setWorkerUrl(new URL(workerUrl, import.meta.url).href)
+
+const EMPTY = { type: 'FeatureCollection', features: [] }
+const STYLE = {
+  version: 8,
+  projection: { type: 'globe' },
+  sources: {
+    photo: {
+      type: 'raster', tileSize: 256, maxzoom: 19,
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+      attribution: 'Imagery: Esri, Maxar, Earthstar Geographics'
+    },
+    names: {
+      type: 'raster', tileSize: 256, maxzoom: 19,
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}']
+    },
+    height: {
+      type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 13,
+      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], attribution: 'Terrain: Mapzen, AWS'
+    },
+    field: { type: 'geojson', data: EMPTY },
+    draft: { type: 'geojson', data: EMPTY }
+  },
+  layers: [
+    { id: 'space', type: 'background', paint: { 'background-color': '#5f7d8b' } },
+    { id: 'photo', type: 'raster', source: 'photo', paint: { 'raster-fade-duration': 250 } },
+    { id: 'names', type: 'raster', source: 'names', maxzoom: 15, paint: { 'raster-opacity': 0.85 } },
+    { id: 'field-line-under', type: 'line', source: 'field', paint: { 'line-color': '#2a2530', 'line-width': 6, 'line-opacity': 0.55 } },
+    { id: 'field-line', type: 'line', source: 'field', paint: { 'line-color': '#ffffff', 'line-width': 2.5 } },
+    { id: 'draft-fill', type: 'fill', source: 'draft', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#1f6fb2', 'fill-opacity': 0.28 } },
+    { id: 'draft-under', type: 'line', source: 'draft', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': '#2a2530', 'line-width': 5, 'line-opacity': 0.5 } },
+    { id: 'draft-line', type: 'line', source: 'draft', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': '#ffffff', 'line-width': 2.5 } },
+    { id: 'draft-dot', type: 'circle', source: 'draft', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 6, 'circle-color': '#ffffff', 'circle-stroke-color': '#1f6fb2', 'circle-stroke-width': 3 } }
+  ],
+  sky: { 'sky-color': '#7f9fae', 'horizon-color': '#dbe6e9', 'fog-color': '#dbe6e9', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.9 }
+}
+const poly = (ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } })
+
+export function createMap(el, { still, onDraft, onReady }) {
+  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 0 })
+  map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
+  map.addControl(new NavigationControl({ visualizePitch: true }), 'top-left')
+  map.doubleClickZoom.disable()
+
+  /* The globe turns slowly until it is touched */
+  let turning = !still
+  const stop = () => { turning = false }
+  for (const e of ['mousedown', 'touchstart', 'wheel']) map.on(e, stop)
+  const turn = () => { if (!turning) return; const c = map.getCenter(); map.jumpTo({ center: [c.lng + 0.045, c.lat] }); requestAnimationFrame(turn) }
+  map.on('load', () => {
+    if (map.getSource('height')) map.setTerrain({ source: 'height', exaggeration: 1.25 })
+    if (el.clientWidth < 820) { const a = el.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open') }
+    requestAnimationFrame(turn); onReady?.()
+  })
+
+  /* ---------- drawing ---------- */
+  let points = null, cursor = null, handles = []
+  const show = () => {
+    const f = []
+    if (points?.length) {
+      const line = cursor ? [...points, cursor] : points
+      if (line.length > 2) f.push(poly(line))
+      else if (line.length === 2) f.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } })
+      points.forEach((p) => f.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } }))
+    }
+    map.getSource('draft')?.setData({ type: 'FeatureCollection', features: f })
+    const ring = points || []
+    onDraft({ count: ring.length, area: ring.length > 2 ? areaM2(ring) : 0, crossed: ring.length > 3 && crosses(ring) })
+  }
+  const near = (e) => points?.length > 2 && (() => { const a = map.project(points[0]); return Math.hypot(a.x - e.point.x, a.y - e.point.y) < 16 })()
+  map.on('click', (e) => {
+    if (!points || handles.length) return
+    if (near(e)) { onDraft({ close: true }); return }
+    points.push([e.lngLat.lng, e.lngLat.lat]); cursor = null; show()
+  })
+  map.on('mousemove', (e) => { if (points?.length && !handles.length) { cursor = [e.lngLat.lng, e.lngLat.lat]; map.getCanvas().style.cursor = near(e) ? 'pointer' : 'crosshair'; show() } })
+
+  const dropHandles = () => { handles.forEach((m) => m.remove()); handles = [] }
+  function adjust(ring) { // drag the corners of an existing outline
+    points = ring.map((p) => [...p]); cursor = null; dropHandles()
+    handles = points.map((p, i) => {
+      const d = document.createElement('div'); d.className = 'handle'
+      const m = new Marker({ element: d, draggable: true }).setLngLat(p).addTo(map)
+      m.on('drag', () => { const q = m.getLngLat(); points[i] = [q.lng, q.lat]; show() })
+      return m
+    })
+    map.getSource('field').setData(EMPTY); show()
+  }
+
+  return {
+    map,
+    draw() { stop(); points = []; cursor = null; dropHandles(); setField(null); map.getCanvas().style.cursor = 'crosshair'; show() },
+    adjust,
+    undo() { if (points && !handles.length) { points.pop(); cursor = null; show() } },
+    finish() { const r = points; this.cancel(); return r },
+    cancel() { points = null; cursor = null; dropHandles(); map.getCanvas().style.cursor = ''; map.getSource('draft')?.setData(EMPTY) },
+    get drawing() { return !!points },
+    setField, paint, stop,
+    goTo(at, zoom = 16.2) { stop(); map.flyTo({ center: at, zoom, pitch: 0, bearing: 0, duration: still ? 0 : 3800, essential: true }) },
+    showField(ring, pad, tilt = 52) {
+      stop()
+      const b = ringBox(ring), cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pad, maxZoom: 18 })
+      if (cam) map.flyTo({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: still ? 0 : 3200, essential: true })
+    },
+    center: () => { const c = map.getCenter(); return [c.lng, c.lat] },
+    zoom: () => map.getZoom()
+  }
+
+  function setField(ring) { map.getSource('field')?.setData(ring ? poly(ring) : EMPTY); if (!ring) paint(null) }
+  // Picture of the greenness of one day, laid over the field
+  function paint(canvas, box) {
+    if (!canvas) { if (map.getLayer('green')) map.removeLayer('green'); if (map.getSource('green')) map.removeSource('green'); return }
+    const url = canvas.toDataURL(), coordinates = [[box[0], box[3]], [box[2], box[3]], [box[2], box[1]], [box[0], box[1]]]
+    const s = map.getSource('green')
+    if (s) s.updateImage({ url, coordinates })
+    else {
+      map.addSource('green', { type: 'image', url, coordinates })
+      map.addLayer({ id: 'green', type: 'raster', source: 'green', paint: { 'raster-opacity': 0.82, 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, 'field-line-under')
+    }
+  }
+}

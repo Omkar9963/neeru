@@ -1,0 +1,1 @@
+{"name":"neeru","version":"1.0.0","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build","test":"node --test"},"dependencies":{"@fontsource-variable/anek-telugu":"^6.0.0","maplibre-gl":"^6.23.1","three":"^0.188.0"},"devDependencies":{"vite":"^8.4.6"}}
