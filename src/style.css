@@ -118,7 +118,8 @@ body:not([data-state='start']) #start { display: none }
 .units [aria-pressed='true'] { color: var(--cotton); font-weight: 600; border-color: var(--canal) }
 .split { margin-top: 18px }
 .bar { height: 18px; display: flex; background: #e3ebed; overflow: hidden }
-.bar i { display: block; width: 100%; transform-origin: left; transition: flex-basis .55s cubic-bezier(.2, .8, .2, 1); flex: 0 0 0 }
+.bar { position: relative }
+.bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); transition: transform .5s cubic-bezier(.2, .8, .2, 1) }
 .bar .crop { background: var(--paddy) } .bar .soil { background: var(--turmeric) }
 .split dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin-top: 10px }
 .split dt { display: flex; align-items: center; gap: 8px } .split dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 560 }

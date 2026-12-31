@@ -26,7 +26,9 @@ const ease = (x) => 1 - (1 - x) ** 3
 
 export function createBlock(canvas, { still = false, small = false } = {}) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' })
-  let ratio = Math.min(window.devicePixelRatio || 1, small ? 1.6 : 2)
+  const full = Math.min(window.devicePixelRatio || 1, small ? 1.6 : 2)
+  let kept = 0; try { kept = Number(localStorage.getItem('neeru.ratio')) } catch { /* private window */ }
+  let ratio = kept >= 1 && kept < full ? kept : full // what this device managed last time
   renderer.setPixelRatio(ratio)
   renderer.outputColorSpace = LinearSRGBColorSpace
   renderer.setClearColor(0, 0)
@@ -331,10 +333,10 @@ export function createBlock(canvas, { still = false, small = false } = {}) {
   }
   // If the device cannot keep up, lower the resolution first, then thin the plants
   function adapt(dt) {
-    if (++measured < 50 || dt >= 0.05) return
+    if (++measured < 100 || dt >= 0.05) return
     slow = slow * 0.95 + dt * 0.05
     if (measured % 45 || slow < 0.0235) return
-    if (ratio > 1.05) { ratio = Math.max(1, ratio * 0.75); renderer.setPixelRatio(ratio); U.uPx.value = ratio; const c = camera.position.clone(); resizeOnly(); camera.position.copy(c) }
+    if (ratio > 1.05) { ratio = Math.max(1, ratio * 0.75); try { localStorage.setItem('neeru.ratio', ratio) } catch { /* private window */ } renderer.setPixelRatio(ratio); U.uPx.value = ratio; const c = camera.position.clone(); resizeOnly(); camera.position.copy(c) }
     else if (field.plants.instanceCount > field.full * 0.35) field.plants.instanceCount = Math.floor(field.plants.instanceCount * 0.75)
     slow = 0.016
   }
@@ -372,6 +374,7 @@ export function createBlock(canvas, { still = false, small = false } = {}) {
   }
 
   return {
+    ready: () => renderer.compileAsync(scene, camera), // shaders are built before the field is shown
     setField, setDay, setActive, resize, cornerAt, pixelAt,
     regrow() { if (!still) { grown = 0; growing = true } },
     set onFrame(f) { onFrame = f },

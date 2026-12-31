@@ -1,9 +1,10 @@
-import { Map as GlMap, Marker, NavigationControl, AttributionControl, setWorkerUrl } from 'maplibre-gl'
+import { Map as GlMap, Marker, NavigationControl, AttributionControl, setWorkerUrl, setMaxParallelImageRequests } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { ringBox, areaM2, crosses } from './geo.js'
 
 setWorkerUrl(new URL(workerUrl, import.meta.url).href)
+setMaxParallelImageRequests(32)
 
 const EMPTY = { type: 'FeatureCollection', features: [] }
 const STYLE = {
@@ -28,7 +29,7 @@ const STYLE = {
   },
   layers: [
     { id: 'space', type: 'background', paint: { 'background-color': '#5f7d8b' } },
-    { id: 'photo', type: 'raster', source: 'photo', paint: { 'raster-fade-duration': 250 } },
+    { id: 'photo', type: 'raster', source: 'photo', paint: { 'raster-fade-duration': 160 } },
     { id: 'names', type: 'raster', source: 'names', maxzoom: 15, paint: { 'raster-opacity': 0.85 } },
     { id: 'field-line-under', type: 'line', source: 'field', paint: { 'line-color': '#2a2530', 'line-width': 6, 'line-opacity': 0.55 } },
     { id: 'field-line', type: 'line', source: 'field', paint: { 'line-color': '#ffffff', 'line-width': 2.5 } },
@@ -42,7 +43,7 @@ const STYLE = {
 const poly = (ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } })
 
 export function createMap(el, { still, onDraft, onReady }) {
-  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 0 })
+  const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false })
   map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-left')
   map.doubleClickZoom.disable()
@@ -92,6 +93,19 @@ export function createMap(el, { still, onDraft, onReady }) {
     map.getSource('field').setData(EMPTY); show()
   }
 
+  // Asks for the pictures along the way before a flight, so the ground is there on arrival
+  const warmed = new Set()
+  function warm([lon, lat], zoom) {
+    const top = Math.min(18, Math.round(zoom)), rad = (lat * Math.PI) / 180
+    for (let z = 4; z <= top; z++) {
+      const n = 2 ** z, x = Math.floor(((lon + 180) / 360) * n), y = Math.floor(((1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2) * n), wide = z >= top - 1 ? 2 : 1
+      for (let i = -wide; i <= wide; i++) for (let j = -1; j <= 1; j++) {
+        const url = STYLE.sources.photo.tiles[0].replace('{z}', z).replace('{y}', y + j).replace('{x}', x + i)
+        if (!warmed.has(url)) { warmed.add(url); fetch(url).catch(() => warmed.delete(url)) }
+      }
+    }
+  }
+
   return {
     map,
     draw() { stop(); points = []; cursor = null; dropHandles(); setField(null); map.getCanvas().style.cursor = 'crosshair'; show() },
@@ -101,11 +115,13 @@ export function createMap(el, { still, onDraft, onReady }) {
     cancel() { points = null; cursor = null; dropHandles(); map.getCanvas().style.cursor = ''; map.getSource('draft')?.setData(EMPTY) },
     get drawing() { return !!points },
     setField, paint, stop,
-    goTo(at, zoom = 16.2) { stop(); map.flyTo({ center: at, zoom, pitch: 0, bearing: 0, duration: still ? 0 : 3800, essential: true }) },
+    goTo(at, zoom = 16.2) { stop(); warm(at, zoom); map.flyTo({ center: at, zoom, pitch: 0, bearing: 0, duration: still ? 0 : 3800, essential: true }) },
     showField(ring, pad, tilt = 52) {
       stop()
       const b = ringBox(ring), cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: pad, maxZoom: 18 })
-      if (cam) map.flyTo({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: still ? 0 : 3200, essential: true })
+      if (!cam) return
+      warm([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], cam.zoom - 0.5)
+      map.flyTo({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: still ? 0 : Math.abs(map.getZoom() - cam.zoom) < 3 ? 1200 : 4200, essential: true })
     },
     center: () => { const c = map.getCenter(); return [c.lng, c.lat] },
     zoom: () => map.getZoom()

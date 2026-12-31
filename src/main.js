@@ -96,8 +96,13 @@ async function openField(f) {
       try { block = createBlock($('#block'), { still, small }); block.onFrame = placeTags } catch (e) { console.warn(e); setView('map'); $('#view').hidden = true }
     }
     if (signal.aborted) return
-    recalc(); app.at = todayIndex(); saveField(); state('result')
-    if (block) { block.resize(); block.setField(app.grid, f.settings.soil) }
+    recalc(); app.at = todayIndex(); saveField()
+    if (block) {
+      block.resize(); block.setField(app.grid, f.settings.soil)
+      await Promise.race([block.ready(), new Promise((r) => setTimeout(r, 4000))])
+      if (signal.aborted) return
+    }
+    state('result')
     setView(app.view); renderPanel(); showDay(app.at, true)
     timeline.resize(); timeline.set(app.result, app.data.passes, app.data.today, app.at, true)
     setTimeout(settle, 800)
@@ -139,7 +144,7 @@ function showDay(i, first) {
     }; run(t0)
   }
   const mm = (x) => fmt(x, 1) + ' mm', full = Math.max(d.eto || 1, d.etc || 0) * 1.02
-  $('#panel .bar .crop').style.flexBasis = (100 * (d.crop || 0)) / full + '%'; $('#panel .bar .soil').style.flexBasis = (100 * (d.soil || 0)) / full + '%'
+  $('#panel .bar .crop').style.transform = `scaleX(${(d.crop || 0) / full})`; $('#panel .bar .soil').style.transform = `scaleX(${((d.crop || 0) + (d.soil || 0)) / full})`
   $('#dCrop').textContent = mm(d.crop); $('#dSoil').textContent = mm(d.soil); $('#dRef').textContent = mm(d.eto)
   $('#dSum').textContent = `Crop factor ${fmt(d.kcb, 2)} from greenness (NDVI ${fmt(d.ndvi, 2)}), plus ${fmt(d.ke, 2)} from wet soil.`
   const mark = $('#mark'), known = app.field.settings.irrigations.includes(d.day)
