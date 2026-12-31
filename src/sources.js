@@ -79,10 +79,10 @@ async function getStored(url, signal) {
   return r.arrayBuffer()
 }
 
-// One slow picture must not hold up the rest: 15 seconds, then one more try
+// One slow picture must not hold up the rest: 25 seconds, then one more try
 async function patient(ask, signal) {
   const limit = (ms) => (AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal, AbortSignal.timeout(ms)].filter(Boolean)) : signal)
-  try { return await ask(limit(15000)) } catch (e) { if (signal?.aborted) throw e; return ask(limit(25000)) }
+  try { return await ask(limit(25000)) } catch (e) { if (signal?.aborted) throw e; return ask(limit(40000)) }
 }
 
 // .npy, little endian uint16, shape (bands, h, w)
@@ -126,7 +126,7 @@ export async function loadScenes(scenes, grid, offset, onScene, signal) {
       }
     }
   }
-  await Promise.all(Array.from({ length: 10 }, work))
+  await Promise.all(Array.from({ length: 20 }, work))
   if (scenes.length && failed > scenes.length / 2) throw new Error('satellite')
   return { scenes: out, failed }
 }
