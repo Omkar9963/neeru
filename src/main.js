@@ -143,7 +143,7 @@ function showDay(i, first) {
   else {
     const from = first ? 0 : shown, t0 = performance.now(), run = (now) => {
       const k = still || playing ? 1 : Math.min(1, (now - t0) / (first ? 1100 : 320)); shown = from + (aim - from) * (1 - (1 - k) ** 3)
-      big.textContent = fmt(shown, text.digits); if (k < 1) tween = requestAnimationFrame(run)
+      big.textContent = fmt(app.unit === 'litres' ? Math.round(shown / 10) * 10 : shown, text.digits); if (k < 1) tween = requestAnimationFrame(run)
     }; run(t0)
   }
   const mm = (x) => fmt(x, 1) + ' mm', full = Math.max(d.eto || 1, d.etc || 0) * 1.02

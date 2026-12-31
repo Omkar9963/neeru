@@ -30,7 +30,7 @@ export function panel(app) {
     <p class="lead"></p><p class="big">0</p><p class="unit"></p>
     <div class="units" role="group" aria-label="Unit">${u('litres', 'Litres an acre')}${u('mm', 'Millimetres')}${u('field', 'Whole field')}</div>
     <div class="split"><div class="bar"><i class="soil"></i><i class="crop"></i></div>
-      <dl><dt class="c">Used by the crop</dt><dd id="dCrop"></dd><dt class="s">Lost from wet soil</dt><dd id="dSoil"></dd><dt class="r">Reference ET, full bar</dt><dd id="dRef"></dd></dl>
+      <dl><dt class="c">Used by the crop</dt><dd id="dCrop"></dd><dt class="s">Lost from wet soil</dt><dd id="dSoil"></dd><dt class="r">Reference ET</dt><dd id="dRef"></dd></dl>
       <p class="sum" id="dSum"></p><p class="sum">This is the full water need. Rain and water already in the soil cover part of it.</p></div>
     <button class="link" id="now" style="margin-top:10px" hidden>Back to today</button>
   </div>
