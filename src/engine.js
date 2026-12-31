@@ -168,14 +168,17 @@ export function fromSowing(pixels, sown, count) {
 export const METHOD = { eq: EQUATION, soil: 'loam', factor: [1] }
 const factorFor = (list, d) => (list.length === 12 ? list[Number(dayToIso(d).slice(5, 7)) - 1] : list[0])
 
-// pixels {day: NDVI of each whole pixel}. sown: day number, or null for a start and end date.
-// Irrigation days are found once for the field and used for every pixel. Field values are the mean of the pixels.
-export function compute({ start, end, today, weather, pixels, site, irrigations = [], sown = null, observed = {}, method = METHOD, count = 1 }) {
+// pixels {day: NDVI of each pixel}. sown: day number, or null for a start and end date.
+// Irrigation days are found once for the field and used for every pixel. Field values are the mean of the pixels,
+// weighted by the part of each pixel inside the field (weights).
+export function compute({ start, end, today, weather, pixels, site, irrigations = [], sown = null, observed = {}, method = METHOD, count = 1, weights = null }) {
   const opt = { eq: method.eq, soil: SOILS[method.soil] }
   if (sown !== null) pixels = fromSowing(pixels, sown, count)
   const imageDays = Object.keys(pixels).map(Number).sort((a, b) => a - b)
   if (!imageDays.length) throw new Error('no-images')
-  const images = Object.fromEntries(imageDays.map((d) => [d, mean(Array.from(pixels[d]))]))
+  const np = pixels[imageDays[0]].length, share = weights || new Array(np).fill(1), whole = share.reduce((a, b) => a + b, 0)
+  const average = (v) => { let t = 0; for (let p = 0; p < np; p++) t += v[p] * share[p]; return t / whole } // by area inside the field
+  const images = Object.fromEntries(imageDays.map((d) => [d, average(pixels[d])]))
   const real = imageDays.filter((d) => sown === null || d !== sown || pixels[d].fromImage)
   const d0 = start - SPIN_UP, nd = dailyNdvi(images, d0, end), dates = [...irrigations].sort((a, b) => a - b)
 
@@ -194,7 +197,7 @@ export function compute({ start, end, today, weather, pixels, site, irrigations 
   const seen = run('seen', (x, i) => ({ irrigated: field[i].irrigated }))
 
   // Every pixel, every day
-  const np = pixels[imageDays[0]].length, D = end - start + 1, kc = new Float32Array(D * np)
+  const D = end - start + 1, kc = new Float32Array(D * np)
   for (let p = 0; p < np; p++) {
     const s = startState(opt)
     for (let i = 0; i < base.length; i++) {
@@ -205,8 +208,7 @@ export function compute({ start, end, today, weather, pixels, site, irrigations 
 
   const days = base.slice(SPIN_UP).map((x, i) => {
     const n = nd[x.day], f = field[i + SPIN_UP], s = seen[i + SPIN_UP], has = x.eto !== null
-    let k = 0; for (let p = 0; p < np; p++) k += kc[i * np + p]
-    k /= np
+    const k = average(kc.subarray(i * np, (i + 1) * np))
     return {
       day: x.day, iso: dayToIso(x.day), das: sown === null ? null : x.day - sown, ndvi: n.final, image: real.includes(x.day), blend: [n.a, n.b, n.t],
       eto: x.eto, kc: k, etc: has ? x.eto * k : null, rain: x.rain, wind: x.w ? x.w.u2 : 1.5,

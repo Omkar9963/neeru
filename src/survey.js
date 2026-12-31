@@ -1,8 +1,10 @@
 // District, block, village, survey number, sub-division: each choice brings the map closer.
-import { ringBox, areaM2, centroid, inside, fieldGrid } from './geo.js'
+import { ringBox, areaM2, centroid, inside } from './geo.js'
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true })
+
+export const SMALLEST = 100 // m², one satellite pixel
 
 export function decodeRing(e, [x0, y0]) {
   const out = []; let x = 0, y = 0
@@ -108,13 +110,13 @@ export function createSurvey(el, { map, small, areaText, onUse, onClose, onError
     tell()
   }
   function tell() {
-    const a = part ? areaM2(part.ring) : 0, whole = part ? fieldGrid(part.ring).use.length : 0
-    use.disabled = !whole
+    const a = part ? areaM2(part.ring) : 0
+    use.disabled = !part || a < SMALLEST
     text.textContent = !village ? 'Survey maps are loaded for the villages in this list. For any other place, outline the field.'
       : !survey ? 'Type the survey number, or tap a field on the map.'
         : !part ? `Survey ${survey.n} lies in separate pieces. Choose a sub-division.`
-          : !whole ? `No whole 10 m satellite pixel fits inside this one (${Math.round(a)} m²). Choose the whole survey number.`
-            : `${title()}: ${areaText(a)}, ${whole} whole ${whole === 1 ? 'pixel' : 'pixels'}.`
+          : a < SMALLEST ? `This one is only ${Math.round(a)} m², smaller than one satellite pixel. Choose the whole survey number.`
+            : `${title()}: ${areaText(a)}.`
   }
   const title = () => `Survey ${survey.n}${part?.d && !(part.d === 'Nill') ? '/' + part.d : ''}`
 

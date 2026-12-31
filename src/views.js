@@ -1,6 +1,7 @@
 // Words, numbers and tables. Plain functions that return HTML.
 import { dayToIso, EQUATION } from './engine.js'
 import { areaM2 } from './geo.js'
+import { LAYERS, rampColour } from './colour.js'
 import { niceDate } from './chart.js'
 
 const ACRE = 4046.8564
@@ -16,7 +17,7 @@ export function setupForm(f, today, m2, pixels) {
   const sowing = f.mode !== 'range', max = dayToIso(today)
   return `<form novalidate><h1>Crop period</h1>
     <label class="f"><span>Field name</span><input name="name" value="${esc(f.name)}" maxlength="60"></label>
-    <p class="note">${areaText(m2)}, ${count(pixels, 'whole satellite pixel')}</p>
+    <p class="note">${areaText(m2)}, ${count(pixels, 'satellite pixel')}</p>
     <div class="switch dark" role="group" aria-label="Period"><button type="button" data-mode="sowing" aria-pressed="${sowing}">Sowing date</button><button type="button" data-mode="range" aria-pressed="${!sowing}">Start and end date</button></div>
     <div data-for="sowing"${sowing ? '' : ' hidden'}><label class="f"><span>Sowing or planting date</span><input type="date" name="sown" value="${f.sown || ''}" min="${dayToIso(today - 365)}" max="${max}"></label><p class="note">Calculated from this date to today, with a 7-day forecast.</p></div>
     <div data-for="range"${sowing ? ' hidden' : ''}><div class="two"><label class="f"><span>Start date</span><input type="date" name="start" value="${f.start || ''}" min="2017-04-01" max="${max}"></label><label class="f"><span>End date</span><input type="date" name="end" value="${f.end || ''}" min="2017-04-01" max="${dayToIso(today + 7)}"></label></div></div>
@@ -39,22 +40,37 @@ export function warnings(app) {
   return out
 }
 
+const range = (app) => { const t = app.result.pixels.total, v = app.grid.main.map((i) => t[i]); return [Math.min(...v), Math.max(...v)] }
+const wave = (y, a, k) => { let d = `M0 ${y}`; for (let i = 0; i < 8; i++) d += ` q ${k / 2} ${i % 2 ? a : -a} ${k} 0`; return d + ' V 400 H 0 Z' }
+// How the field divides over the range of ETc, by area
+export function spread(app, bins = 16) {
+  const t = app.result.pixels.total, { grid } = app, [lo, hi] = range(app), step = (hi - lo) / bins || 1, a = Array.from({ length: bins }, () => ({ area: 0, set: new Set() })), unit = grid.cell * grid.cell
+  t.forEach((v, i) => { const b = a[Math.max(0, Math.min(bins - 1, Math.floor((v - lo) / step)))]; b.area += grid.share[i] * unit; b.set.add(i) })
+  return a.map((b, i) => ({ ...b, lo: lo + i * step, hi: lo + (i + 1) * step }))
+}
+const icon = { report: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6', csv: 'M4 5h16v14H4zM4 10h16M10 5v14', pixels: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', check: 'M4 19V5M4 19h16M8 15l3-4 3 2 5-7', share: 'M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.6-5.7l-1.4 1.4M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.6 5.7l1.4-1.4' }
+const act = (id, name, text) => `<button id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[name]}"/></svg>${text}</button>`
+
 export function panel(app) {
-  const { field: f, result: r, data } = app, m2 = areaM2(f.ring), now = r.days.find((d) => d.day === data.today), ahead = r.days.filter((d) => d.forecast && d.etc !== null), next = ahead.reduce((s, d) => s + d.etc, 0)
-  const t = r.pixels.total, lo = Math.min(...t), hi = Math.max(...t), row = (a, b, c = '') => `<tr><th scope="row">${a}</th><td>${b}</td></tr>${c}`
-  return `<div class="p top"><div class="name"><h2>${esc(f.name)}</h2><button class="icon" id="leave" title="Another field" aria-label="Another field"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-      <p class="note">${periodText(f, r)}<br>${areaText(m2)}, ${count(app.grid.use.length, 'pixel')} of ${app.grid.cell} m</p>
-      <button class="plain" id="edit">Change dates or irrigation</button>
-      ${warnings(app).map((w) => `<p class="warn">${w}</p>`).join('')}</div>
-    <div class="p"><h2>Crop water requirement (ETc)</h2><p class="big"><b id="total">0</b> mm</p><p class="note">${volume(r.total.etc, m2)} for the field, ${perAcre(r.total.etc)}</p>
-      <table class="rows"><tbody>${row('Reference ET (ET₀)', fmt(r.total.eto) + ' mm')}${row('Average Kc', fmt(r.total.kc, 2))}${row('ETc range, pixels', Math.round(lo) === Math.round(hi) ? fmt(lo) + ' mm' : `${fmt(lo)} to ${fmt(hi)} mm`)}${row('Irrigation', irrigationText(r))}</tbody></table></div>
-    ${now && ahead.length ? `<div class="p"><h2>Now</h2><table class="rows"><tbody>${row('ETc today', fmt(now.etc, 1) + ' mm')}${row(`ETc, next ${ahead.length} days`, fmt(next) + ' mm')}${row('Water, those days', perAcre(next))}</tbody></table></div>` : ''}
-    <div class="p acts"><button class="plain" id="report">Print or save report</button><button class="link" id="csv">Daily values (CSV)</button><button class="link" id="pixels">Pixel values (GeoJSON)</button><button class="link" id="openCheck">Compare with measured ETc</button><button class="link" id="share">Copy link</button></div>
+  const { field: f, result: r, data } = app, m2 = areaM2(f.ring), now = r.days.find((d) => d.day === data.today), ahead = r.days.filter((d) => d.forecast && d.etc !== null), next = ahead.reduce((s, d) => s + d.etc, 0), top = Math.max(1, ...ahead.map((d) => d.etc))
+  const [lo, hi] = range(app), bins = spread(app), most = Math.max(...bins.map((b) => b.area)), row = (a, b) => `<tr><th scope="row">${a}</th><td>${b}</td></tr>`, part = r.total.kc || 0
+  const colour = (v) => `rgb(${rampColour(LAYERS.etc.ramp, hi > lo ? (v - lo) / (hi - lo) : 0.6)})`
+  return `<section class="water" style="--level:${Math.min(1.1, part).toFixed(3)}">
+      <svg class="sea" viewBox="0 0 400 400" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="${wave(14, 11, 100)}"/><path class="w2" d="${wave(20, 9, 100)}"/></svg>
+      <div class="name"><h2>${esc(f.name)}</h2><button class="icon" id="leave" title="Another field" aria-label="Another field"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <p>${periodText(f, r)}, ${areaText(m2)}</p>
+      <h3>Crop water requirement (ETc)</h3><p class="big"><b id="total">0</b> mm</p><p>${volume(r.total.etc, m2)} for the field</p>
+      <button class="glass" id="edit">Change dates or irrigation</button></section>
+    ${warnings(app).map((w) => `<p class="warn">${w}</p>`).join('')}
+    <div class="p"><table class="rows"><tbody>${row('Reference ET (ET₀)', fmt(r.total.eto) + ' mm')}${row('Average Kc', fmt(r.total.kc, 2))}${row('Water per acre', fmt(Math.round((r.total.etc * ACRE) / 1000) * 1000) + ' litres')}${row('Irrigation', irrigationText(r))}</tbody></table></div>
+    <div class="p"><h3>ETc across the field</h3><div class="spread">${bins.map((b, i) => `<button data-bin="${i}" aria-label="${fmt(b.lo)} to ${fmt(b.hi)} mm: ${areaText(b.area)}"><i style="height:${b.area ? Math.max(3, (b.area / most) * 100) : 0}%;background:${colour((b.lo + b.hi) / 2)}"></i></button>`).join('')}</div><p class="ends"><span>${fmt(lo)} mm</span><span id="binText">Point at a bar to see where it is</span><span>${fmt(hi)} mm</span></p></div>
+    ${now && ahead.length ? `<div class="p"><h3>Next ${ahead.length} days: ${fmt(next)} mm</h3><div class="week">${ahead.map((d) => `<div><b>${fmt(d.etc, 1)}</b><i style="height:${(d.etc / top) * 58}px"></i><span>${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(d.day * 864e5).getUTCDay()]}</span></div>`).join('')}</div><p class="note">${perAcre(next)}. ETc today is ${fmt(now.etc, 1)} mm.</p></div>` : ''}
+    <div class="p acts">${act('report', 'report', 'Report')}${act('csv', 'csv', 'Daily values')}${act('pixels', 'pixels', 'Pixel values')}${act('openCheck', 'check', 'Compare with measured')}${act('share', 'share', 'Copy link')}</div>
     <div class="p"><details><summary>Method and data</summary>${method()}</details></div>`
 }
 export const method = () => `<p>ETc = (Kcb + Ke) × ET₀, for each satellite pixel and each day.</p>
   <p>ET₀: FAO-56 Penman-Monteith, from hourly ECMWF weather. The weather grid is about 9 km, so ET₀ is one value for the whole field.</p>
-  <p>Kcb = ${EQUATION.slope} × NDVI − ${Math.abs(EQUATION.intercept).toFixed(2)} (Campos and others, 2010). NDVI is from Sentinel-2 at 10 m. Pixels cut by the boundary are left out.</p>
+  <p>Kcb = ${EQUATION.slope} × NDVI − ${Math.abs(EQUATION.intercept).toFixed(2)} (Campos and others, 2010). NDVI is from Sentinel-2 at 10 m. Pixels on the boundary are cut to it and count by the part inside the field.</p>
   <p>Ke: FAO-56 soil evaporation from a daily top soil water balance, loam soil.</p>
   <p>With a sowing date, the season starts from bare soil (NDVI 0.15). For flooded paddy the early values are too low, because NDVI does not see standing water.</p>
   <p>ETc has not been validated with measured ETc yet. Use “Compare with measured ETc” to do so.</p>
@@ -70,11 +86,10 @@ export function checkForm(app) {
 }
 
 export function reportPage(app, map, legend, chart) {
-  const { field: f, result: r } = app, m2 = areaM2(f.ring), past = r.days.filter((d) => !d.forecast), blocks = []
+  const { field: f, result: r } = app, [lo, hi] = range(app), m2 = areaM2(f.ring), past = r.days.filter((d) => !d.forecast), blocks = []
   for (let i = 0; i < past.length; i += 10) { const b = past.slice(i, i + 10), s = (k) => b.reduce((t, d) => t + (d[k] || 0), 0); blocks.push(`<tr><td>${niceDate(b[0].iso)}${b.length > 1 ? ' to ' + niceDate(b[b.length - 1].iso) : ''}</td><td>${b.length}</td><td>${fmt(s('eto'), 1)}</td><td>${s('eto') ? fmt(s('etc') / s('eto'), 2) : ''}</td><td>${fmt(s('etc'), 1)}</td></tr>`) }
-  const t = r.pixels.total
   return `<h1>Crop water requirement report</h1><p class="sub">${esc(f.name)}. ${periodText(f, r)}. ${areaText(m2)} (${fmt(m2 / 1e4, 2)} ha).</p>
-    <table class="key"><tbody><tr><th>Crop water requirement (ETc)</th><td>${fmt(r.total.etc)} mm</td><th>Volume for the field</th><td>${volume(r.total.etc, m2)}</td></tr><tr><th>Reference ET (ET₀)</th><td>${fmt(r.total.eto)} mm</td><th>Average Kc</th><td>${fmt(r.total.kc, 2)}</td></tr><tr><th>ETc across the pixels</th><td>${fmt(Math.min(...t))} to ${fmt(Math.max(...t))} mm</td><th>Irrigation</th><td>${irrigationText(r)}${r.irrigation.known ? ': ' + f.irrigations.map(day).join(', ') : ''}</td></tr></tbody></table>
+    <table class="key"><tbody><tr><th>Crop water requirement (ETc)</th><td>${fmt(r.total.etc)} mm</td><th>Volume for the field</th><td>${volume(r.total.etc, m2)}</td></tr><tr><th>Reference ET (ET₀)</th><td>${fmt(r.total.eto)} mm</td><th>Average Kc</th><td>${fmt(r.total.kc, 2)}</td></tr><tr><th>ETc across the pixels</th><td>${fmt(lo)} to ${fmt(hi)} mm</td><th>Irrigation</th><td>${irrigationText(r)}${r.irrigation.known ? ': ' + f.irrigations.map(day).join(', ') : ''}</td></tr></tbody></table>
     <div class="figs"><figure><img src="${map}" alt="ETc of each pixel"><figcaption>ETc of each ${app.grid.cell} m satellite pixel over the period. ${legend}</figcaption></figure>
     <figure><img src="${chart}" alt="Daily ET₀ and ETc"><figcaption>Daily <i style="background:#c9731a"></i> ET₀ and <i style="background:#1f6fb2"></i> ETc in mm.${r.days.some((d) => d.observed !== null) ? ' Circles: measured ETc.' : ''}</figcaption></figure></div>
     <h2>10-day values</h2><table class="ten"><thead><tr><th>Period</th><th>Days</th><th>ET₀, mm</th><th>Kc</th><th>ETc, mm</th></tr></thead><tbody>${blocks.join('')}<tr class="sum"><td>Total</td><td>${past.length}</td><td>${fmt(r.total.eto, 1)}</td><td>${fmt(r.total.kc, 2)}</td><td>${fmt(r.total.etc, 1)}</td></tr></tbody></table>

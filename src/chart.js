@@ -1,7 +1,7 @@
 // Daily ET₀ and ETc. Point or drag to choose a day.
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const SERIES = { eto: { name: 'ET₀', colour: '#c9731a' }, etc: { name: 'ETc', colour: '#1f6fb2' } }
-const C = { ink: '#2a2530', soft: '#5a666e', grid: '#e1e8ea', axis: '#a9b6bc', chalk: '#f8fafa', ahead: '#eef3f4' }
+const C = { ink: '#17303f', soft: '#566a75', grid: '#e2eaee', axis: '#a9bac3', chalk: '#ffffff', ahead: 'rgba(31,111,178,.07)' }
 export const niceDate = (iso) => { const [y, m, d] = iso.split('-'); return `${Number(d)} ${MONTH[m - 1]} ${y}` }
 
 function draw(g, W, H, { days, at, hover, reveal, size = 13 }) {
@@ -24,12 +24,24 @@ function draw(g, W, H, { days, at, hover, reveal, size = 13 }) {
     g.fillStyle = C.soft; g.fillText(text, px, B + size * 1.15); last = px + half
   })
   const end = reveal * (n - 1)
-  const line = (key, a, b, dash) => {
-    g.strokeStyle = SERIES[key].colour; g.lineWidth = size / 6.2; g.setLineDash(dash ? [5, 4] : []); g.beginPath(); let pen = false
-    for (let i = a; i <= Math.min(b, end); i++) { const v = days[i][key]; if (v === null) { pen = false; continue } g[pen ? 'lineTo' : 'moveTo'](x(i), y(v)); pen = true }
-    g.stroke(); g.setLineDash([])
+  // smooth line through the daily values that never overshoots them (monotone cubic)
+  const trace = (key, a, b) => {
+    const runs = []; let q = []
+    for (let i = a; i <= Math.min(b, end); i++) { const v = days[i][key]; if (v === null) { if (q.length) runs.push(q); q = [] } else q.push([x(i), y(v)]) } if (q.length) runs.push(q)
+    for (const p of runs) {
+      g.moveTo(...p[0]); if (p.length < 3) { p.slice(1).forEach((z) => g.lineTo(...z)); continue }
+      const m = p.map((_, i) => (i === 0 ? (p[1][1] - p[0][1]) / (p[1][0] - p[0][0]) : i === p.length - 1 ? (p[i][1] - p[i - 1][1]) / (p[i][0] - p[i - 1][0]) : (() => { const l = (p[i][1] - p[i - 1][1]) / (p[i][0] - p[i - 1][0]), r = (p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]); return l * r <= 0 ? 0 : (2 * l * r) / (l + r) })()))
+      for (let i = 0; i < p.length - 1; i++) { const h = (p[i + 1][0] - p[i][0]) / 3; g.bezierCurveTo(p[i][0] + h, p[i][1] + m[i] * h, p[i + 1][0] - h, p[i + 1][1] - m[i + 1] * h, ...p[i + 1]) }
+    }
+    return runs
+  }
+  const line = (key, a, b, dash) => { g.strokeStyle = SERIES[key].colour; g.lineWidth = size / 5.6; g.lineCap = 'round'; g.setLineDash(dash ? [2, 6] : []); g.beginPath(); trace(key, a, b); g.stroke(); g.setLineDash([]) }
+  const wash = (a, b) => { // light water under ETc
+    const f = g.createLinearGradient(0, T, 0, B); f.addColorStop(0, 'rgba(31,111,178,.34)'); f.addColorStop(1, 'rgba(31,111,178,.03)')
+    let q = a; for (let i = a; i <= b + 1; i++) if (i > b || days[i].etc === null) { const e = Math.min(i - 1, Math.floor(end)); if (e > q) { g.fillStyle = f; g.beginPath(); trace('etc', q, e); g.lineTo(x(e), B); g.lineTo(x(q), B); g.closePath(); g.fill() } q = i + 1 }
   }
   const now = first > 0 ? first - 1 : n - 1
+  wash(0, now)
   for (const k of ['eto', 'etc']) { line(k, 0, now, false); if (first > 0) line(k, now, n - 1, true) }
   days.forEach((d, i) => { if (d.observed === null || d.observed === undefined || i > end) return; g.beginPath(); g.arc(x(i), y(d.observed), 3.5, 0, 7); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = C.ink; g.lineWidth = 1.6; g.stroke() })
   const mark = (i, strong) => {
@@ -72,6 +84,6 @@ export function createChart(canvas, tip, { still, onPick }) {
       const t0 = performance.now(), run = (t) => { const k = Math.min(1, Math.max(0, (t - t0) / 1000)); reveal = 1 - (1 - k) ** 3; paint(); if (k < 1) raf = requestAnimationFrame(run) }
       reveal = 0; raf = requestAnimationFrame(run)
     },
-    image(w, h) { const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const q = c.getContext('2d'); q.scale(2, 2); draw(q, w, h, { days, at: null, hover: null, reveal: 1 }); return c.toDataURL('image/png') }
+    image(list, w, h) { const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const q = c.getContext('2d'); q.scale(2, 2); draw(q, w, h, { days: list, at: null, hover: null, reveal: 1 }); return c.toDataURL('image/png') }
   }
 }

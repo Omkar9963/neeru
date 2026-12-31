@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Crop Water Requirement DSS</title>
 <meta name="description" content="Decision support system for crop water requirement: daily ET0 and ETc for every 10 m satellite pixel of a field, from sowing date to today.">
-<meta name="theme-color" content="#5f7d8b">
+<meta name="theme-color" content="#0a2f4a">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -16,13 +16,14 @@
   <div id="land"><canvas id="block" tabindex="0" aria-label="3D view of the field. Drag to turn it."></canvas>
     <div id="tags" aria-hidden="true"><div class="tag" id="tagTop"><b>Top soil</b><span></span></div><div class="tag" id="tagRoot"><b>Root zone</b><span></span></div></div>
   </div>
+  <div id="topshade" aria-hidden="true"></div>
   <header>
     <a class="mark" href="./" id="home"><img src="./icon.svg" alt="" width="30" height="30"><span>Crop Water Requirement DSS</span></a>
     <form id="search" role="search" autocomplete="off">
       <input id="place" type="search" placeholder="Village, town or coordinates" aria-label="Find a place" aria-controls="places">
       <ul id="places" hidden></ul>
     </form>
-    <div class="switch" id="view" role="group" aria-label="View"><button data-view="map" aria-pressed="true">Pixels</button><button data-view="field" aria-pressed="false">3D field</button></div>
+    <div class="switch" id="view" role="group" aria-label="View"><button data-view="map" aria-pressed="true">Map</button><button data-view="relief" aria-pressed="false">3D pixels</button><button data-view="field" aria-pressed="false">Soil</button></div>
   </header>
 
   <section id="start" class="sheet">
@@ -40,11 +41,11 @@
   </section>
   <section id="setup" class="sheet" hidden aria-label="Crop period and irrigation"></section>
   <section id="reading" class="sheet" hidden aria-live="polite">
-    <h1>Calculating</h1><p id="readtext"></p><div id="passes"></div><button class="link" id="stop">Cancel</button>
+    <h1>Calculating</h1><div class="progress"><i></i></div><p id="readtext"></p><div id="passes"></div><button class="link" id="stop">Cancel</button>
   </section>
 
   <section id="layers" aria-label="Pixel map">
-    <div class="switch dark" id="layer" role="group" aria-label="Layer"><button data-layer="etc">ETc</button><button data-layer="eto">ET₀</button><button data-layer="kc">Kc</button><button data-layer="ndvi">NDVI</button></div>
+    <div id="layer" role="group" aria-label="Layer"><button data-layer="etc">ETc<i></i></button><button data-layer="eto">ET₀<i></i></button><button data-layer="kc">Kc<i></i></button><button data-layer="ndvi">NDVI<i></i></button></div>
     <div class="switch dark" id="span" role="group" aria-label="Time"><button data-span="total">Whole period</button><button data-span="day">Chosen day</button></div>
     <p id="layername"></p><div id="ramp"><i></i><span></span><span></span></div><p id="layernote" class="note"></p>
   </section>
@@ -55,7 +56,7 @@
 <div id="dock">
   <section id="time" aria-label="Daily ET₀ and ETc">
     <div class="charthead"><button id="play" aria-label="Play the season"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="tri" d="M7 4.5v15l12.5-7.5z"/><path class="bars" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
-      <h2>Daily ET₀ and ETc, mm</h2><p id="chartday"></p><ul><li class="k-eto">ET₀ <b id="dEto"></b></li><li class="k-etc">ETc <b id="dEtc"></b></li><li class="k-obs" hidden>Measured</li></ul></div>
+      <div><h2 id="charttitle">Daily ET₀ and ETc</h2><p id="chartday"></p></div><button class="link" id="wholeField" hidden>Show whole field</button><ul><li class="k-eto">ET₀ <b id="dEto"></b></li><li class="k-etc">ETc <b id="dEtc"></b></li><li class="k-obs" hidden>Measured</li></ul></div>
     <canvas id="strip" tabindex="0" role="slider" aria-label="Day" aria-valuemin="0"></canvas>
     <div id="tip" hidden></div>
   </section>

@@ -61,6 +61,10 @@ test('pixels: the field is the mean of its pixels, and one pixel gives the same 
   const one = E.compute({ ...base, pixels: every([0.6]) }), alone = E.kcDaily(one.days.map((d) => ({ ndvi: 0.6, eto: d.eto, rain: d.rain, irrigated: d.irrigated })), opt)
   one.days.slice(60).forEach((d, i) => near(d.kc, alone[i + 60].kc, 0.02, 'one pixel ' + d.iso))
 })
+test('a cut pixel counts by its part inside the field', () => {
+  const r = E.compute({ ...base, pixels: every([0.2, 0.8]), weights: [1, 0.25] }), i = 60, k = r.pixels.kc
+  near(r.days[i].kc, (k[i * 2] + 0.25 * k[i * 2 + 1]) / 1.25, 1e-6, 'weighted'); near(r.days[i].ndvi, 0.32, 1e-6, 'ndvi')
+})
 test('a sowing date drops the last crop and starts from bare soil', () => {
   const px = { ...every([0.8, 0.75]) }; Object.keys(px).forEach((d) => { if (d > 1000) px[d] = Float32Array.from([0.15 + (d - 1000) * 0.006, 0.12 + (d - 1000) * 0.006]) })
   const a = E.compute({ ...base, pixels: px }), b = E.compute({ ...base, sown: 1002, start: 1002, pixels: px })
@@ -76,18 +80,18 @@ test('measurements', () => {
   const s = E.skill([4, 5, 6, 5, 4], [4.5, 5.5, 6.5, 5.5, 4.5]); near(s.rmse, 0.5, 1e-9, 'rmse'); near(s.bias, 0.5, 1e-9, 'bias'); near(s.r2, 1, 1e-9, 'r2')
   assert.equal(Object.keys(E.parseObserved('date,etc\n2026-07-01,4.2\n2026-07-02,4.6').values).length, 2); assert.ok(E.parseObserved('2026-07-01,4.22026-07-02').bad)
 })
-test('field geometry, whole satellite pixels only', () => {
+test('field geometry: pixels fill the field exactly and are cut at its boundary', () => {
   const ring = [[76.93807552687423, 11.007849809987379], [76.93859855763213, 11.007849809987379], [76.93859855763213, 11.008476429795728], [76.93807552687423, 11.008476429795728]]
-  near(G.areaM2(ring), 3977.7, 25, 'area'); const g = G.fieldGrid(ring)
-  assert.equal(g.epsg, 32643); assert.equal(g.cell, 10); assert.ok(g.utm.every((v) => v % 10 === 0)); assert.ok(g.use.length >= 20 && g.use.length <= 30, 'pixels ' + g.use.length); assert.ok(g.use.length * 100 < G.areaM2(ring))
-  // every kept pixel lies fully inside, corners included
-  for (const i of g.use) for (const [dc, dr] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const [x, y] = [g.x0 + (i % g.w + dc) * 10, g.y1 - (Math.floor(i / g.w) + dr) * 10]; assert.ok(G.inside([x + (dc ? -0.02 : 0.02), y + (dr ? 0.02 : -0.02)], g.local)) }
-  const c = g.corner(g.use[5] % g.w + 0.5, Math.floor(g.use[5] / g.w) + 0.5); assert.equal(G.pixelAt(g, c), 5); assert.equal(G.pixelAt(g, [76.94, 11.02]), -1)
-  // a notch that cuts a pixel removes it
-  const notch = [...ring.slice(0, 2), [76.93859855763213, 11.00816], [76.9383, 11.00816], [76.93859855763213, 11.008165], ring[2], ring[3]]; assert.ok(G.fieldGrid(notch).use.length < g.use.length)
+  near(G.areaM2(ring), 3977.7, 25, 'area'); const g = G.fieldGrid(ring), sum = (a) => a.reduce((x, y) => x + y, 0)
+  assert.equal(g.epsg, 32643); assert.equal(g.cell, 10); assert.ok(g.utm.every((v) => v % 10 === 0)); assert.equal(g.share.length, g.use.length); assert.ok(g.share.some((v) => v < 0.9) && g.share.filter((v) => v > 0.9999).length === 30)
+  near(sum(g.share) * 100 / G.areaM2(ring), 1, 0.004, 'pieces add up to the field')
+  const c = g.corner(g.use[9] % g.w + 0.5, Math.floor(g.use[9] / g.w) + 0.5); assert.equal(G.pixelAt(g, c), 9); assert.equal(G.pixelAt(g, [76.94, 11.02]), -1)
+  // a bent field with an inner corner
+  const bent = [ring[0], ring[1], ring[2], [76.93835, 11.00848], [76.93834, 11.0081], [76.93808, 11.0081]], b = G.fieldGrid(bent); near(sum(b.share) * 100 / G.areaM2(bent), 1, 0.004, 'bent field'); assert.ok(b.share.every((v) => v > 0 && v <= 1))
+  const back = g.toLonLat(g.local[0]); near(back[0], ring[0][0], 1e-9, 'lon'); near(back[1], ring[0][1], 1e-9, 'lat')
   assert.ok(!G.crosses(ring)); assert.ok(G.crosses([ring[0], ring[2], ring[1], ring[3]])); assert.equal(G.readOutline(JSON.stringify({ type: 'Polygon', coordinates: [[...ring, ring[0]]] })).length, 4)
   const n = g.w * g.h, px = new Uint16Array(5 * n); for (let i = 0; i < n; i++) { px[i] = 1600; px[n + i] = 1700; px[2 * n + i] = 4100; px[3 * n + i] = 4 } px[3 * n + g.use[0]] = 9
-  const s = readScene(px, { id: 'x', time: 0, baseline: 5.1 }, g, 0); near(s.ndvi, (3100 - 700) / 3800, 1e-6, 'ndvi'); near(s.blue, 0.06, 1e-9, 'blue'); near(s.clear, 1 - 1 / g.use.length, 1e-9, 'clear'); assert.ok(Number.isNaN(s.grid[g.use[0]]))
+  const s = readScene(px, { id: 'x', time: 0, baseline: 5.1 }, g, 0); near(s.ndvi, (3100 - 700) / 3800, 1e-6, 'ndvi'); near(s.blue, 0.06, 1e-9, 'blue'); near(s.clear, 1 - g.share[0] / sum(g.share), 1e-9, 'clear'); assert.ok(Number.isNaN(s.grid[g.use[0]]))
   const head = "{'descr': '<u2', 'fortran_order': False, 'shape': (5, 1, 1), }".padEnd(117) + '\n', buf = new Uint8Array(128 + 10); buf.set([0x93, 78, 85, 77, 80, 89, 1, 0, 118, 0]); buf.set(new TextEncoder().encode(head), 10); new Uint16Array(buf.buffer, 128, 5).set([1, 2, 3, 4, 5]); assert.deepEqual([...readNpy(buf.buffer)], [1, 2, 3, 4, 5])
 })
 test('UTM agrees with PROJ', () => {

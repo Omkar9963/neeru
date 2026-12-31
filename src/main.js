@@ -4,15 +4,16 @@ import { areaM2, centroid, fieldGrid, pixelAt, readOutline, crosses } from './ge
 import { loadWeather, listScenes, loadScenes, findPlace } from './sources.js'
 import { createChart, niceDate } from './chart.js'
 import { createSurvey } from './survey.js'
-import { LAYERS, passPicture, pixelPicture } from './colour.js'
-import { setupForm, chips, panel, checkForm, reportPage, fmt, areaText } from './views.js'
+import { LAYERS, passPicture } from './colour.js'
+import { createPixels } from './pixels.js'
+import { setupForm, chips, panel, checkForm, reportPage, spread, fmt, areaText } from './views.js'
 
 const $ = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)]
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
 const small = matchMedia('(max-width: 820px), (pointer: coarse)').matches, narrow = () => innerWidth <= 820
 const EXAMPLE = { name: 'Field at TNAU, Coimbatore', mode: 'range', start: '2025-11-01', end: '2026-03-31', ring: [[76.93807552687423, 11.007849809987379], [76.93859855763213, 11.007849809987379], [76.93859855763213, 11.008476429795728], [76.93807552687423, 11.008476429795728]] }
 
-const app = { field: null, grid: null, data: null, result: null, at: 0, layer: 'etc', span: 'total', view: 'map' }
+const app = { field: null, grid: null, data: null, result: null, at: 0, layer: 'etc', span: 'total', view: 'map', pixel: -1 }
 let map = null, survey = null, block = null, job = null, playing = 0, draft = null
 
 function read(k) { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }
@@ -26,14 +27,15 @@ const now = () => document.body.dataset.state
 const state = (s) => { document.body.dataset.state = s; SHEETS.forEach((k) => { $(k === 'drawing' ? '#drawbar' : '#' + k).hidden = k !== s }) }
 let noticeTimer
 function notice(text, ms = 6000) { const n = $('#notice'); n.textContent = text; n.hidden = !text; clearTimeout(noticeTimer); if (text) noticeTimer = setTimeout(() => { n.hidden = true }, ms) }
+const onMap = () => app.view !== 'field'
 const covered = () => now() === 'result' && app.view === 'field' && !!block
 const today = () => app.result.days[app.at]
 const lastPast = () => { const i = app.result.days.findIndex((d) => d.forecast); return (i < 0 ? app.result.days.length : Math.max(1, i)) - 1 }
 // Free part of the map, where the field should land
 function free(result) {
-  if (narrow()) return { top: 66, left: 18, right: 18, bottom: (result ? innerHeight * 0.54 + 96 : Math.min(innerHeight * 0.66, ($('.sheet:not([hidden])')?.offsetHeight || 0) + 40)) }
+  if (narrow()) return { top: 66, left: 18, right: 18, bottom: (result ? innerHeight * 0.54 + 104 : Math.min(innerHeight * 0.66, ($('.sheet:not([hidden])')?.offsetHeight || 0) + 40)) }
   const css = getComputedStyle(document.documentElement), side = parseInt(css.getPropertyValue('--panel')), low = parseInt(css.getPropertyValue('--strip'))
-  return result ? { top: 86, left: innerWidth > 1180 ? 350 : 40, right: side + 50, bottom: low + 44 } : { top: 80, left: 520, right: 60, bottom: 60 }
+  return result ? { top: 84, left: innerWidth > 1180 ? 350 : 40, right: side + 70, bottom: low + 62 } : { top: 80, left: 530, right: 60, bottom: 60 }
 }
 
 /* ---------- fields ---------- */
@@ -63,7 +65,7 @@ function newField(ring, name, more = {}) {
 function openSetup(f) {
   const m2 = areaM2(f.ring), grid = m2 < 4e7 ? fieldGrid(f.ring) : null
   if (!grid) { notice('That outline is larger than 40 km². Draw one field, not a region.'); state('start'); return }
-  if (!grid.use.length) { notice('No whole 10 m satellite pixel fits inside that outline. Draw a larger field.', 9000); map.setField(null); state('start'); return }
+  if (m2 < 100) { notice('That outline is smaller than one 10 m satellite pixel. Draw a larger field.', 9000); map.setField(null); state('start'); return }
   stopPlay(); job?.abort(); block?.setActive(false); map.cancel()
   draft = { ...f, irrigations: [...(f.irrigations || [])] }
   const box = $('#setup'); box.innerHTML = setupForm(draft, localToday(), m2, grid.use.length); state('setup'); app.view = 'map'; document.body.dataset.view = 'map'
@@ -100,7 +102,7 @@ async function run(f) {
   const { signal } = job, grid = fieldGrid(f.ring), sown = f.mode === 'sowing' ? E.isoToDay(f.sown) : null
   history.replaceState(null, '', '#' + link(f)); state('reading'); app.view = 'map'; document.body.dataset.view = 'map'
   map.setField(f.ring); map.resize(); const landed = map.showField(f.ring, free(true))
-  $('#passes').replaceChildren()
+  $('#passes').replaceChildren(); $('.progress i').style.transform = 'scaleX(.04)'
   const say = { weather: 'Weather: asking', passes: 'Satellite images: asking' }, tell = () => { $('#readtext').textContent = `${say.weather}. ${say.passes}.` }; tell()
   const here = centroid(f.ring), about = E.msToDay(Date.now(), Math.round(here[0] / 15) * 3600)
   const start = sown ?? E.isoToDay(f.start), end = sown === null ? E.isoToDay(f.end) : about + 7
@@ -113,7 +115,7 @@ async function run(f) {
     let clear = 0
     const { scenes, failed } = list.length ? await loadScenes(list, grid, weather.offset, (s, done, n) => {
       if (s && $('#passes').childElementCount < 66) { const ok = s.clear >= 0.8 && s.blue < 0.12, c = passPicture(grid, s.grid); clear += ok; if (!ok) c.className = 'cloud'; $('#passes').append(c) }
-      say.passes = `Satellite images: ${done} of ${n} read, ${clear} clear`; tell()
+      say.passes = `Satellite images: ${done} of ${n} read, ${clear} clear`; $('.progress i').style.transform = `scaleX(${0.08 + 0.92 * done / n})`; tell()
     }, signal) : { scenes: [], failed: 0 }
     const kept = E.pickClear(scenes).sort((a, b) => a.day - b.day)
     if (!kept.length && sown === null) throw new Error('no-images')
@@ -133,67 +135,89 @@ async function run(f) {
 }
 function recalc() {
   const d = app.data, f = app.field, observed = E.parseObserved(f.observed)
-  app.result = E.compute({ start: d.start, end: d.end, today: d.today, weather: d.weather, pixels: d.pixels, site: d.site, sown: d.sown, irrigations: f.irrigations, observed: observed.values, count: app.grid.use.length })
-  app.means = null; app.blockField = null
+  app.result = E.compute({ start: d.start, end: d.end, today: d.today, weather: d.weather, pixels: d.pixels, site: d.site, sown: d.sown, irrigations: f.irrigations, observed: observed.values, count: app.grid.use.length, weights: app.grid.share })
+  app.means = null; app.blockField = null; app.pixel = -1
 }
 function showResult(first) {
   state('result'); $('#panel').innerHTML = panel(app); $('#panel').scrollTop = 0; $('#dock').scrollTop = 0; wirePanel()
   const aim = app.result.total.etc, big = $('#total'), t0 = performance.now()
-  const count = (t) => { const k = still || !first ? 1 : Math.min(1, Math.max(0, (t - t0) / 1000)); big.textContent = fmt(aim * (1 - (1 - k) ** 3)); if (k < 1 && big.isConnected) requestAnimationFrame(count) }; count(t0)
+  const count = (t) => { const k = still || !first ? 1 : Math.min(1, Math.max(0, (t - t0) / 1300)); big.textContent = fmt(aim * (1 - (1 - k) ** 3)); if (k < 1 && big.isConnected) requestAnimationFrame(count) }; count(t0)
+  requestAnimationFrame(() => requestAnimationFrame(() => $('#panel').classList.add('in'))); $('#panel').classList.remove('in')
+  app.view = 'map'; document.body.dataset.view = 'map'; pressView()
+  pixels.setGrid(app.grid); map.paint(pixels.canvas, app.grid.corners); map.shade(app.field.ring)
+  map.columns(app.grid.pieces.map((p, i) => { const cx = p.reduce((t, z) => t + z[0], 0) / p.length, cy = p.reduce((t, z) => t + z[1], 0) / p.length, q = p.map(([x, y]) => app.grid.toLonLat([cx + (x - cx) * 0.95, cy + (y - cy) * 0.95])); return { type: 'Feature', id: i, properties: {}, geometry: { type: 'Polygon', coordinates: [[...q, q[0]]] } } }))
   if (!first) map.showField(app.field.ring, free(true))
   $('.k-obs').hidden = !app.result.days.some((d) => d.observed !== null)
-  chart.resize(); chart.set(app.result.days, app.at, first); showDay(app.at); setSpan('total')
+  app.span = 'total'; chart.resize(); choosePixel(-1, first); showDay(app.at); paintMap(first ? 0 : 420)
 }
 
 /* ---------- pixel map ---------- */
 
+const pixels = createPixels({ still, onFrame: () => map.moving(true), onRest: () => map.moving(false) })
 const nice = (lo, hi, step, least) => { if (hi - lo < least) { const m = (lo + hi) / 2; lo = Math.max(0, m - least / 2); hi = m + least / 2 } return [Math.floor(lo / step + 1e-6) * step, Math.ceil(hi / step - 1e-6) * step] }
 function ndviOf(i) { const d = app.result.days[i], [a, b, t] = d.blend, A = app.result.pixels.ndvi[a], B = app.result.pixels.ndvi[b]; return A.map((v, p) => v + (B[p] - v) * t) }
 function values(layer = app.layer, span = app.span, i = app.at) {
   const r = app.result, n = r.pixels.n, d = r.days[i], kc = r.pixels.kc.subarray(i * n, (i + 1) * n)
-  if (span === 'day') return layer === 'etc' ? kc.map((k) => k * (d.eto ?? NaN)) : layer === 'eto' ? new Float32Array(n).fill(d.eto ?? NaN) : layer === 'kc' ? kc : ndviOf(i)
+  if (span === 'day') return layer === 'etc' ? kc.map((k) => k * (d.eto ?? 0)) : layer === 'eto' ? new Float32Array(n).fill(d.eto ?? 0) : layer === 'kc' ? kc : ndviOf(i)
   if (layer === 'etc') return r.pixels.total
   if (layer === 'eto') return new Float32Array(n).fill(r.total.eto)
   if (layer === 'kc') return r.pixels.total.map((v) => v / r.total.eto)
   if (!app.means) { const past = r.days.filter((x) => !x.forecast).length; app.means = new Float32Array(n); for (let k = 0; k < past; k++) ndviOf(k).forEach((v, p) => { app.means[p] += v / past }) }
   return app.means
 }
+// The range comes from pixels that are at least half inside the field
 function scale(v, layer, span) {
   if (layer === 'eto') return [v[0], v[0]]
-  const lo = Math.min(...v), hi = Math.max(...v)
+  const m = app.grid.main.map((i) => v[i]), lo = Math.min(...m), hi = Math.max(...m)
   if (span === 'day') return layer === 'etc' ? [0, Math.max(4, Math.ceil(Math.max(...app.result.days.map((d) => (d.eto || 0) * 1.2))))] : layer === 'kc' ? [0, 1.2] : [0, 0.9]
   return layer === 'etc' ? nice(lo, hi, hi > 100 ? 5 : 1, Math.max(4, hi * 0.05)) : nice(lo, hi, 0.05, 0.1)
 }
 const digits = (layer = app.layer, span = app.span) => (layer === 'kc' || layer === 'ndvi' ? 2 : span === 'day' ? 1 : 0)
-function paintMap() {
+function paintMap(time = 420) {
   const { layer, span, result: r } = app, L = LAYERS[layer], v = values(), [lo, hi] = scale(v, layer, span), k = digits(), past = r.days.filter((d) => !d.forecast), d = today(), real = Object.keys(r.pixels.ndvi).map(Number)
-  if (Number.isFinite(v[0])) map.paint(pixelPicture(app.grid, v, [lo, hi], L.ramp, k, playing ? 700 : 1280), app.grid.corners)
+  pixels.show(v, [lo, hi], L.ramp, k, playing ? 90 : time)
+  if (app.view === 'relief') map.setHeights(heights(v, lo, hi), pixels.colours, playing ? 90 : 420)
   const when = span === 'day' ? niceDate(d.iso) : `${niceDate(past[0].iso)} to ${niceDate(past[past.length - 1].iso)}`
   $('#layername').textContent = `${span === 'total' && (layer === 'kc' || layer === 'ndvi') ? 'Average ' : ''}${L.name}${L.unit ? ' in ' + L.unit : ''}, ${when}`
   $('#ramp i').style.background = lo === hi ? L.ramp[3] : `linear-gradient(90deg, ${L.ramp.join(',')})`
   const [a, b] = all('#ramp span'); a.textContent = fmt(lo, k); b.textContent = lo === hi ? '' : fmt(hi, k)
-  const image = app.data.sown !== null && !r.imageCount ? 'No clear image yet.' : span === 'day' && d.image ? 'Satellite image of this day.' : r.lastImage ? `Latest clear image: ${niceDate(E.dayToIso(real.filter((x) => x <= Math.max(...past.map((q) => q.day))).pop() ?? r.lastImage))}.` : ''
-  $('#layernote').textContent = layer === 'eto' ? 'ET₀ comes from weather, so it is the same for every pixel of a field.' : `${app.grid.use.length} whole pixels of ${app.grid.cell} m. ${image}`
+  const image = app.data.sown !== null && !r.imageCount ? 'No clear image yet.' : span === 'day' && d.image ? 'Satellite image of this day.' : r.lastImage ? `Latest clear image: ${niceDate(E.dayToIso(real.filter((x) => x <= past[past.length - 1].day).pop() ?? r.lastImage))}.` : ''
+  $('#layernote').textContent = layer === 'eto' ? 'ET₀ comes from weather, so it is the same for every pixel of a field.' : `${app.grid.use.length} pixels of ${app.grid.cell} m, cut to the boundary. ${image}`
   all('#layer button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.layer === layer)); all('#span button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.span === span))
 }
 function setSpan(s) { app.span = s; paintMap() }
-function hoverPixel(at, point) {
-  const box = $('#pixel'), i = at && now() === 'result' && app.view === 'map' ? pixelAt(app.grid, at) : -1; box.hidden = i < 0; if (i < 0) return
-  const s = app.span, n = (l) => fmt(values(l, s)[i], digits(l, s))
-  box.innerHTML = `<b>ETc ${n('etc')} mm</b><br>ET₀ ${n('eto')} mm, Kc ${n('kc')}, NDVI ${n('ndvi')}`
-  box.style.transform = `translate(${Math.min(point.x + 16, innerWidth - box.offsetWidth - 12)}px,${Math.max(8, point.y - box.offsetHeight - 12)}px)`
+// Height: mostly the differences inside the field, partly the value itself, so a season grows when played
+function heights(v, lo, hi) {
+  const g = app.grid, top = Math.max(g.w, g.h) * g.cell * 0.3, m = g.main.map((i) => v[i]), a = Math.min(...m), b = Math.max(...m), wide = Math.max(b - a, hi * 0.06, 1e-6), one = (x) => Math.max(0, Math.min(1, x))
+  return Float32Array.from(v, (x) => top * (0.06 + 0.3 * (hi > lo ? one(x / hi) : 0.6) + 0.64 * (hi > lo ? one((x - a) / wide) : 0)))
+}
+function hoverPixel(at, point, tapped) {
+  const box = $('#pixel'), on = at && now() === 'result' && onMap(), i = !on ? -1 : app.view === 'relief' ? map.columnAt(point) : pixelAt(app.grid, at)
+  box.hidden = i < 0; if (now() === 'result') pixels.hover(app.view === 'map' ? i : -1); $('#map').classList.toggle('overpixel', i >= 0)
+  if (tapped && on) choosePixel(i === app.pixel ? -1 : i)
+  if (i < 0) return
+  const s = app.span, n = (l) => fmt(values(l, s)[i], digits(l, s)), part = app.grid.share[i]
+  box.innerHTML = `<b>ETc ${n('etc')} mm</b><br>ET₀ ${n('eto')} mm, Kc ${n('kc')}, NDVI ${n('ndvi')}${part < 0.995 ? `<br><span>${Math.max(1, Math.round(part * 100))}% of this pixel is inside the field</span>` : ''}`
+  box.style.transform = `translate(${Math.min(point.x + 18, innerWidth - box.offsetWidth - 12)}px,${Math.max(8, point.y - box.offsetHeight - 16)}px)`
+}
+// A chosen pixel shows its own ETc in the chart
+function choosePixel(i, first) {
+  app.pixel = i; pixels.pick(i); const r = app.result, n = r.pixels.n
+  app.series = i < 0 ? r.days : r.days.map((d, k) => ({ ...d, kc: r.pixels.kc[k * n + i], etc: d.eto === null ? null : d.eto * r.pixels.kc[k * n + i], observed: null }))
+  $('#charttitle').textContent = i < 0 ? 'Daily ET₀ and ETc' : `Chosen pixel: ETc ${fmt(r.pixels.total[i])} mm`; $('#wholeField').hidden = i < 0
+  chart.set(app.series, app.at, !!first); if (!first) showDay(app.at)
 }
 
 /* ---------- a day ---------- */
 
 function showDay(i) {
-  app.at = i; const d = today()
+  app.at = i; const d = app.series[i]
   $('#chartday').textContent = niceDate(d.iso) + (d.das === null ? '' : `, day ${d.das} after sowing`) + (d.forecast ? ', forecast' : '')
   $('#dEto').textContent = fmt(d.eto, 1); $('#dEtc').textContent = fmt(d.etc, 1)
   const strip = $('#strip'); strip.setAttribute('aria-valuenow', i); strip.setAttribute('aria-valuetext', `${niceDate(d.iso)}, ET₀ ${fmt(d.eto, 1)}, ETc ${fmt(d.etc, 1)} millimetres`)
   if (app.view === 'field') blockDay()
 }
-const pickDay = (i) => { showDay(i); app.span = 'day'; if (app.view === 'map') paintMap() }
+const pickDay = (i) => { showDay(i); app.span = 'day'; if (onMap()) paintMap(160) }
 
 /* ---------- 3D field ---------- */
 
@@ -204,36 +228,39 @@ function blockDay() {
   $('#tagTop span').textContent = d.topSoil > 0.66 ? 'wet' : d.topSoil > 0.25 ? 'drying' : 'dry'
   const taw = E.SOILS.loam.awc * 0.6; $('#tagRoot span').textContent = `${fmt(d.rootZone * taw)} of ${fmt(taw)} mm left`
 }
+const pressView = () => all('#view button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === app.view))
 async function setView(v) {
   if (v === 'field' && !block) {
-    try { const { createBlock } = await import('./block.js'); block = createBlock($('#block'), { still, small }); block.onFrame = placeTags } catch (e) { console.warn(e); notice('This browser cannot show the 3D field.'); return }
+    try { const { createBlock } = await import('./block.js'); block = createBlock($('#block'), { still, small }); block.onFrame = placeTags } catch (e) { console.warn(e); notice('This browser cannot show the soil view.'); return }
   }
   if (now() !== 'result') return
-  app.view = v; $('#pixel').hidden = true
+  const before = app.view; app.view = v; pressView(); $('#pixel').hidden = true; pixels.hover(-1)
   if (v === 'field') {
     block.resize()
     if (app.blockField !== app.field) { app.blockField = app.field; block.setField(app.grid, 'loam'); blockDay(); await Promise.race([block.ready(), new Promise((r) => setTimeout(r, 4000))]) } else blockDay()
     if (app.view !== 'field' || now() !== 'result') return
   }
-  document.body.dataset.view = v; all('#view button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === v))
-  block?.setActive(v === 'field'); if (v === 'map') { paintMap(); map.resize(); map.sharpen() }
+  document.body.dataset.view = v; block?.setActive(v === 'field')
+  if (v !== 'field') { map.resize(); map.relief(v === 'relief', app.field.ring, free(true)); paintMap(); if (before === 'field') map.sharpen() }
 }
 let smooth = null
 function placeTags() {
   if (narrow()) return
   const a = block.cornerAt(0.085), b = block.cornerAt(0.6); if (!a) return
   const aim = [a[0], a[1], b[0], b[1]]; smooth = smooth ? smooth.map((v, i) => v + (aim[i] - v) * 0.16) : aim
-  const put = (el, x, y) => { el.style.transform = `translate(${Math.round(Math.min(x, $('#land').clientWidth - 178) * 2) / 2}px,${Math.round((y - 10) * 2) / 2}px)` }
+  const put = (el, x, y) => { el.style.transform = `translate(${Math.round(Math.min(x, $('#block').clientWidth - 178) * 2) / 2}px,${Math.round((y - 10) * 2) / 2}px)` }
   put($('#tagTop'), smooth[0], Math.min(smooth[1], smooth[3] - 46)); put($('#tagRoot'), smooth[2], smooth[3])
 }
 
 /* ---------- results panel ---------- */
 
 function wirePanel() {
+  const bins = spread(app), say = $('#binText'), idle = say.textContent
+  all('.spread button').forEach((b) => { const q = bins[b.dataset.bin]; const on = () => { if (!q.area) return; pixels.light(q.set); say.textContent = `${fmt(q.lo)} to ${fmt(q.hi)} mm: ${areaText(q.area)}` }, off = () => { pixels.light(null); say.textContent = idle }; b.onpointerenter = on; b.onfocus = on; b.onpointerleave = off; b.onblur = off })
   const on = (s, f) => { const n = $(s); if (n) n.onclick = f }
   on('#leave', leave); on('#edit', () => openSetup(app.field)); on('#csv', saveCsv); on('#pixels', savePixels); on('#share', share); on('#openCheck', openCheck); on('#report', report)
 }
-function leave() { stopPlay(); job?.abort(); block?.setActive(false); app.result = null; app.field = null; draft = null; app.view = 'map'; document.body.dataset.view = 'map'; map.setField(null); state('start'); history.replaceState(null, '', location.pathname); listFields(); map.resize(); map.sharpen() }
+function leave() { stopPlay(); job?.abort(); block?.setActive(false); app.result = null; app.field = null; draft = null; app.view = 'map'; document.body.dataset.view = 'map'; map.level(); map.setField(null); state('start'); history.replaceState(null, '', location.pathname); listFields(); map.resize(); map.sharpen() }
 
 /* ---------- drawing ---------- */
 
@@ -250,7 +277,7 @@ function useDrawing() { const ring = map.finish(); if (ring && ring.length > 2 &
 
 /* ---------- playing ---------- */
 
-function stopPlay() { const was = playing; clearInterval(playing); playing = 0; $('#play').classList.remove('on'); $('#play').setAttribute('aria-label', 'Play the season'); if (was && app.result && app.view === 'map') paintMap() }
+function stopPlay() { const was = playing; clearInterval(playing); playing = 0; $('#play').classList.remove('on'); $('#play').setAttribute('aria-label', 'Play the season'); if (was && app.result && onMap()) paintMap() }
 function togglePlay() {
   if (playing) { stopPlay(); return }
   const end = lastPast(); if (app.at >= end) chart.pick(0)
@@ -270,7 +297,7 @@ function openCheck() {
   }
   const apply = (t) => {
     const p = E.parseObserved(t); if (p.bad) { form.querySelector('.bad').textContent = `This line could not be read: “${p.bad}”. Write one day per line, for example 2026-07-01,4.2`; return }
-    app.field.observed = t; saveField(app.field); recalc(); chart.set(app.result.days, app.at, false); $('.k-obs').hidden = !app.result.days.some((x) => x.observed !== null); draw()
+    app.field.observed = t; saveField(app.field); recalc(); choosePixel(-1); $('.k-obs').hidden = !app.result.days.some((x) => x.observed !== null); draw()
   }
   draw(); if (!d.open) d.showModal(); scatter(form.querySelector('#scatter'))
 }
@@ -295,7 +322,7 @@ function fromLink() {
   const ok = (k) => (E.isoToDay(q.get(k)) !== null ? q.get(k) : null), sown = ok('sown'), start = ok('from'), end = ok('to')
   return { ring, name: (q.get('n') || '').slice(0, 60), more: { ...(sown ? { mode: 'sowing', sown } : start && end ? { mode: 'range', start, end } : {}), irrigations: (q.get('i') || '').split(',').map(E.isoToDay).filter((d) => d !== null) } }
 }
-function openLink(l) { const f = { id: Date.now().toString(36), name: l.name || 'Field', ring: l.ring, mode: 'sowing', sown: null, start: null, end: null, observed: '', ...l.more }, known = (read('neeru.fields') || []).find((x) => JSON.stringify(x.ring) === JSON.stringify(l.ring)); if (known) { f.id = known.id; f.observed = known.observed || '' } if (ready(f) && fieldGrid(f.ring).use.length) run(f); else openSetup(f) }
+function openLink(l) { const f = { id: Date.now().toString(36), name: l.name || 'Field', ring: l.ring, mode: 'sowing', sown: null, start: null, end: null, observed: '', ...l.more }, known = (read('neeru.fields') || []).find((x) => JSON.stringify(x.ring) === JSON.stringify(l.ring)); if (known) { f.id = known.id; f.observed = known.observed || '' } if (ready(f) && areaM2(f.ring) >= 100 && areaM2(f.ring) < 4e7) run(f); else openSetup(f) }
 function download(name, blob) { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000) }
 const fileName = () => app.field.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'field'
 const num = (x, k) => (x === null || x === undefined || !Number.isFinite(x) ? '' : x.toFixed(k))
@@ -303,9 +330,9 @@ function saveCsv() {
   const rows = ['date,day_after_sowing,eto_mm,kc,etc_mm,ndvi,clear_image,irrigation,forecast,measured_etc_mm', ...app.result.days.map((d) => [d.iso, d.das ?? '', num(d.eto, 2), num(d.kc, 3), num(d.etc, 2), num(d.ndvi, 3), d.image ? 1 : 0, d.irrigated ? (d.known ? 'entered' : 'estimated') : '', d.forecast ? 1 : 0, num(d.observed, 2)].join(','))]
   download(fileName() + '-daily.csv', new Blob([rows.join('\n')], { type: 'text/csv' }))
 }
-function savePixels() {
-  const { grid, result: r } = app, v = { etc: values('etc', 'total'), kc: values('kc', 'total'), ndvi: values('ndvi', 'total') }, round = (p) => p.map((x) => +x.toFixed(7))
-  const features = grid.use.map((c, i) => { const x = c % grid.w, y = Math.floor(c / grid.w), q = [grid.corner(x, y), grid.corner(x, y + 1), grid.corner(x + 1, y + 1), grid.corner(x + 1, y)].map(round); return { type: 'Feature', properties: { pixel: i + 1, etc_mm: +v.etc[i].toFixed(1), eto_mm: +r.total.eto.toFixed(1), kc_mean: +v.kc[i].toFixed(3), ndvi_mean: +v.ndvi[i].toFixed(3) }, geometry: { type: 'Polygon', coordinates: [[...q, q[0]]] } } })
+function savePixels() { // each pixel as it lies in the field, cut at the boundary
+  const { grid, result: r } = app, v = { etc: values('etc', 'total'), kc: values('kc', 'total'), ndvi: values('ndvi', 'total') }
+  const features = grid.pieces.map((p, i) => { const q = p.map((z) => grid.toLonLat(z).map((x) => +x.toFixed(7))); return { type: 'Feature', properties: { pixel: i + 1, etc_mm: +v.etc[i].toFixed(1), eto_mm: +r.total.eto.toFixed(1), kc_mean: +v.kc[i].toFixed(3), ndvi_mean: +v.ndvi[i].toFixed(3), area_m2: +(grid.share[i] * grid.cell ** 2).toFixed(1) }, geometry: { type: 'Polygon', coordinates: [[...q, q[0]]] } } })
   download(fileName() + '-pixels.geojson', new Blob([JSON.stringify({ type: 'FeatureCollection', features })], { type: 'application/geo+json' }))
 }
 async function share() {
@@ -314,9 +341,9 @@ async function share() {
   try { await navigator.clipboard.writeText(url); notice('Link copied. It holds the outline, dates and irrigation of this field.') } catch { notice(url, 20000) }
 }
 async function report() {
-  const { grid } = app, v = values('etc', 'total'), s = scale(v, 'etc', 'total'), pic = pixelPicture(grid, v, s, LAYERS.etc.ramp, 0, 1400), c = document.createElement('canvas'), k = pic.width / grid.w, m = Math.round(pic.width * 0.03) + 6, g = c.getContext('2d')
-  c.width = pic.width + 2 * m; c.height = pic.height + 2 * m; g.drawImage(pic, m, m); g.beginPath(); grid.local.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](m + ((x - grid.x0) / grid.cell) * k, m + ((grid.y1 - y) / grid.cell) * k)); g.closePath(); g.strokeStyle = '#2a2530'; g.lineWidth = Math.max(3, c.width / 320); g.stroke()
-  const page = $('#report-page'); page.innerHTML = reportPage(app, c.toDataURL('image/png'), `Light to dark: ${fmt(s[0])} to ${fmt(s[1])} mm.`, chart.image(760, 300))
+  const v = values('etc', 'total'), s = scale(v, 'etc', 'total'), copy = createPixels({ still: true }); copy.setGrid(app.grid); copy.show(v, s, LAYERS.etc.ramp, 0)
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const page = $('#report-page'); page.innerHTML = reportPage(app, copy.picture(), `Light to dark: ${fmt(s[0])} to ${fmt(s[1])} mm.`, chart.image(app.result.days, 760, 300))
   await Promise.all([...page.querySelectorAll('img')].map((x) => x.decode().catch(() => {}))); const old = document.title; document.title = `Crop water requirement, ${app.field.name}`; print(); document.title = old
 }
 
@@ -325,7 +352,8 @@ async function report() {
 const chart = createChart($('#strip'), $('#tip'), { still, onPick: pickDay })
 $('#strip').addEventListener('pointerdown', stopPlay); $('#play').onclick = togglePlay
 $('#view').onclick = (e) => { const v = e.target.dataset.view; if (v && v !== app.view) setView(v) }
-$('#layer').onclick = (e) => { if (e.target.dataset.layer) { app.layer = e.target.dataset.layer; paintMap() } }
+all('#layer button').forEach((b) => { b.lastElementChild.style.background = `linear-gradient(90deg, ${LAYERS[b.dataset.layer].ramp.join(',')})`; b.onclick = () => { app.layer = b.dataset.layer; paintMap() } })
+$('#wholeField').onclick = () => choosePixel(-1)
 $('#span').onclick = (e) => { if (e.target.dataset.span) { stopPlay(); setSpan(e.target.dataset.span) } }
 $('#outline').onclick = () => { state('drawing'); map.draw() }; $('#finish').onclick = useDrawing; $('#undo').onclick = () => map.undo(); $('#cancel').onclick = () => { map.cancel(); state('start') }
 $('#bySurvey').onclick = () => { state('survey'); survey.open() }
@@ -360,16 +388,16 @@ $('#search').onsubmit = (e) => { e.preventDefault(); if (found[0] && !places.hid
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#search')) places.hidden = true })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { places.hidden = true; if (map?.drawing) $('#cancel').click() } else if (map?.drawing && e.key === 'Backspace' && !/INPUT|TEXTAREA/.test(e.target.tagName)) map.undo(); else if (map?.drawing && e.key === 'Enter' && e.target === document.body) useDrawing() })
 let sizing = 0
-addEventListener('resize', () => { cancelAnimationFrame(sizing); sizing = requestAnimationFrame(() => { map?.resize(); if (now() === 'result') { chart.resize(); if (covered()) block.resize(); else map.showField(app.field.ring, free(true)) } }) })
+addEventListener('resize', () => { cancelAnimationFrame(sizing); sizing = requestAnimationFrame(() => { map?.resize(); if (now() === 'result') { chart.resize(); if (covered()) block.resize(); else map.relief(app.view === 'relief', app.field.ring, free(true)), paintMap() } }) })
 
 const makeSurvey = () => { survey = createSurvey($('#survey'), { map, small, areaText, onUse: (ring, name) => newField(ring, name), onClose: () => state('start'), onError: notice }) }
 import('./map.js').then(({ createMap }) => {
   let first = true
-  map = createMap($('#map'), { still, hidden: covered, onParcel: (p) => survey.tap(p), onDraft: drawInfo, onMove: (at, p) => hoverPixel(at, p), onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) openLink(l) } })
+  map = createMap($('#map'), { still, hidden: covered, onParcel: (p) => survey.tap(p), onDraft: drawInfo, onMove: (at, p, tapped) => hoverPixel(at, p, tapped), onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) openLink(l) } })
   makeSurvey(); window.dss = { app, map, chart, values, get block() { return block } }
 }).catch((e) => { // no 3D graphics: the numbers still work, from a survey number, a file or a saved field
   console.error(e); const nothing = () => {}, soon = async () => {}
-  map = { map: {}, drawing: false, draw: nothing, undo: nothing, finish: () => null, cancel: nothing, setField: nothing, paint: nothing, stop: nothing, resize: nothing, sharpen: nothing, parcels: nothing, look: soon, goTo: soon, showField: soon, center: () => [79, 16], zoom: () => 0 }
+  map = { map: {}, drawing: false, draw: nothing, undo: nothing, finish: () => null, cancel: nothing, setField: nothing, shade: nothing, moving: nothing, columns: nothing, setHeights: nothing, relief: nothing, level: nothing, columnAt: () => -1, paint: nothing, stop: nothing, resize: nothing, sharpen: nothing, parcels: nothing, look: soon, goTo: soon, showField: soon, center: () => [79, 16], zoom: () => 0 }
   makeSurvey(); $('#outline').disabled = $('#locate').disabled = true
   notice('This browser cannot show the map. You can still choose a survey number or open a file. For the map, update the browser or try Chrome.', 15000)
   const l = fromLink(); if (l) openLink(l)

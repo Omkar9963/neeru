@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg.click('[data-layer=etc]'); bx=pg.locator('#strip').bounding_box(); pg.mouse.click(bx['x']+bx['width']*.55,bx['y']+60); pg.wait_for_timeout(500); pg.mouse.move(bx['x']+bx['width']*.75,bx['y']+70); pg.wait_for_timeout(400); pg.screenshot(path='shots/6-day.png'); print('tip',pg.inner_text('#tip').replace('\n',' | '),'| head',pg.inner_text('.charthead').replace('\n',' '))
     c=pg.evaluate("(()=>{const g=dss.app.grid,i=g.use[7],q=dss.map.map.project(g.corner(i%g.w+.5,Math.floor(i/g.w)+.5));return [q.x,q.y]})()"); pg.mouse.move(*c); pg.wait_for_timeout(300); print('pixel',pg.inner_text('#pixel').replace('\n',' | ')); pg.screenshot(path='shots/7-hover.png')
     pg.click('#play'); pg.wait_for_timeout(1500); print('play',pg.evaluate('dss.app.at')); pg.click('#play')
-    pg.click('[data-view=field]'); pg.wait_for_timeout(6000); pg.screenshot(path='shots/8-3d.png'); pg.click('[data-view=map]'); pg.wait_for_timeout(700)
+    pg.click('[data-view=relief]'); pg.wait_for_timeout(5000); pg.screenshot(path='shots/8-3d.png'); pg.click('[data-view=field]'); pg.wait_for_timeout(6000); pg.screenshot(path='shots/8-soil.png'); pg.click('[data-view=map]'); pg.wait_for_timeout(700)
     for i,n in(('#csv','a.csv'),('#pixels','p.geojson')):
         with pg.expect_download() as d: pg.click(i)
         d.value.save_as('/tmp/'+n)

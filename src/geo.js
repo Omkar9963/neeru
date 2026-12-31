@@ -45,8 +45,8 @@ export function crosses(ring) {
   return false
 }
 
-// The satellite's own 10 m pixels over the field (larger squares above 960 m). Only whole pixels count:
-// a pixel that the boundary cuts is left out.
+// The satellite's own 10 m pixels over the field (larger squares above 950 m). Every pixel that touches the field is used.
+// Pixels on the boundary are cut to it: share is the part of the pixel inside the field, piece its outline.
 export function fieldGrid(ring, maxSide = 96) {
   const [lon, lat] = centroid(ring), zone = zoneOf(lon), south = lat < 0, u = ring.map((p) => toUtm(p, zone, south))
   const xs = u.map((p) => p[0]), ys = u.map((p) => p[1]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys)
@@ -54,28 +54,32 @@ export function fieldGrid(ring, maxSide = 96) {
   const left = Math.floor(X0 / cell) * cell, top = Math.ceil(Y1 / cell) * cell
   const w = Math.max(1, Math.ceil((X1 - left) / cell)), h = Math.max(1, Math.ceil((top - Y0) / cell))
   const o = [left + (w * cell) / 2, top - (h * cell) / 2], local = u.map((p) => [p[0] - o[0], p[1] - o[1]])
-  const x0 = left - o[0], y1 = top - o[1], field = new Uint8Array(w * h), use = []
+  const x0 = left - o[0], y1 = top - o[1], field = new Uint8Array(w * h), use = [], share = [], pieces = []
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
-    if (!wholeSquare(x0 + c * cell, y1 - (r + 1) * cell, cell, local)) continue
-    field[r * w + c] = 1; use.push(r * w + c)
+    const piece = cutToSquare(local, x0 + c * cell, y1 - (r + 1) * cell, cell), part = piece.length > 2 ? planeArea(piece) / (cell * cell) : 0
+    if (part < 1e-4) continue
+    field[r * w + c] = 1; use.push(r * w + c); share.push(Math.min(1, part)); pieces.push(piece)
   }
-  const corner = (c, r) => fromUtm([left + c * cell, top - r * cell], zone, south)
-  return { zone, south, epsg: epsgOf(zone, south), origin: o, local, x0, y1, cell, w, h, field, use,
-    utm: [left, top - h * cell, left + w * cell, top], corners: [corner(0, 0), corner(w, 0), corner(w, h), corner(0, h)], corner }
+  const corner = (c, r) => fromUtm([left + c * cell, top - r * cell], zone, south), toLonLat = (p) => fromUtm([p[0] + o[0], p[1] + o[1]], zone, south)
+  // pixels that are at least half inside set the colour range and the lowest and highest value
+  let main = share.map((v, i) => (v >= 0.5 ? i : -1)).filter((i) => i >= 0); if (!main.length) main = share.map((_, i) => i)
+  return { zone, south, epsg: epsgOf(zone, south), origin: o, local, x0, y1, cell, w, h, field, use, share, pieces, main,
+    utm: [left, top - h * cell, left + w * cell, top], corners: [corner(0, 0), corner(w, 0), corner(w, h), corner(0, h)], corner, toLonLat }
 }
-function wholeSquare(x, y, a, poly) {
-  const e = 0.01, q = [[x + e, y + e], [x + a - e, y + e], [x + a - e, y + a - e], [x + e, y + a - e]]
-  if (!q.every((p) => inside(p, poly))) return false
-  for (let i = 0; i < poly.length; i++) if (cutsBox(poly[i], poly[(i + 1) % poly.length], x + e, y + e, x + a - e, y + a - e)) return false
-  return true
-}
-function cutsBox([ax, ay], [bx, by], x0, y0, x1, y1) { // Liang-Barsky
-  let t0 = 0, t1 = 1; const dx = bx - ax, dy = by - ay
-  for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
-    if (p === 0) { if (q < 0) return false; continue }
-    const t = q / p; if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t } else { if (t < t0) return false; if (t < t1) t1 = t }
+const planeArea = (p) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1] }, 0)) / 2
+function cutToSquare(poly, x, y, a) { // Sutherland-Hodgman
+  const sides = [[0, x, 1], [0, x + a, -1], [1, y, 1], [1, y + a, -1]]
+  let out = poly
+  for (const [k, v, s] of sides) {
+    const input = out; out = []
+    for (let i = 0; i < input.length; i++) {
+      const p = input[i], q = input[(i + 1) % input.length], a1 = (p[k] - v) * s, b1 = (q[k] - v) * s
+      if (a1 >= 0) out.push(p)
+      if (a1 >= 0 !== b1 >= 0) { const t = a1 / (a1 - b1), c = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; c[k] = v; out.push(c) }
+    }
+    if (!out.length) return out
   }
-  return t0 < t1
+  return out
 }
 // Position in grid.use of the pixel under a point, or -1
 export function pixelAt(grid, lonlat) {

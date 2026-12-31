@@ -104,11 +104,12 @@ export function readScene(px, scene, grid, offset) {
     ndvi[i] = s >= 4 && s <= 7 && r + q > 0 ? Math.max(-0.2, Math.min(1, (q - r) / (q + r))) : NaN
   }
   let clear = 0, blue = 0, sum = 0, m = 0
-  for (const i of grid.use) {
-    blue += (px[i] - off) / 1e4
-    if (Number.isFinite(ndvi[i])) { clear++; sum += ndvi[i]; m++ }
-  }
-  return { id: scene.id, day: msToDay(scene.time, offset), clear: clear / grid.use.length, blue: blue / grid.use.length, ndvi: m ? sum / m : NaN, grid: ndvi }
+  const whole = grid.share.reduce((a, b) => a + b, 0)
+  grid.use.forEach((i, k) => { // weighted by the part of the pixel inside the field
+    const a = grid.share[k]; blue += (a * (px[i] - off)) / 1e4
+    if (Number.isFinite(ndvi[i])) { clear += a; sum += a * ndvi[i]; m += a }
+  })
+  return { id: scene.id, day: msToDay(scene.time, offset), clear: clear / whole, blue: blue / whole, ndvi: m ? sum / m : NaN, grid: ndvi }
 }
 
 export async function loadScenes(scenes, grid, offset, onScene, signal) {

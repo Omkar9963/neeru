@@ -17,16 +17,3 @@ export function passPicture(grid, values) {
   for (const i of grid.use) { g.fillStyle = Number.isFinite(values[i]) ? `rgb(${rampColour(LAYERS.ndvi.ramp, values[i] / 0.9)})` : '#c3ced2'; g.fillRect(i % grid.w, Math.floor(i / grid.w), 1, 1) }
   return c
 }
-// One square for every whole pixel, with its value written in it when there is room
-export function pixelPicture(grid, values, [lo, hi], ramp, digits, side = 1280) {
-  const k = Math.max(5, Math.min(120, Math.floor(side / Math.max(grid.w, grid.h)))), c = document.createElement('canvas'), g = c.getContext('2d')
-  c.width = grid.w * k; c.height = grid.h * k
-  const gap = k >= 16 ? Math.max(1, k * 0.02) : 0, write = grid.use.length <= 150 && k >= 40
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${Math.round(k * 0.3)}px "Anek Telugu Variable", sans-serif`
-  grid.use.forEach((i, n) => {
-    const x = (i % grid.w) * k, y = Math.floor(i / grid.w) * k, q = rampColour(ramp, hi > lo ? (values[n] - lo) / (hi - lo) : 0.6)
-    g.fillStyle = `rgb(${q})`; g.fillRect(x + gap / 2, y + gap / 2, k - gap, k - gap)
-    if (write) { g.fillStyle = 0.3 * q[0] + 0.59 * q[1] + 0.11 * q[2] > 140 ? '#20303a' : '#ffffff'; g.fillText(values[n].toFixed(digits), x + k / 2, y + k * 0.54) }
-  })
-  return c
-}
