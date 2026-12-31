@@ -140,13 +140,13 @@ export function createMap(el, { still, onDraft, onReady, onParcel, onMove, hidde
   const moving = (on) => { const s = map.getSource('pixels'); if (!s) return; if (on) s.play(); else { s.play(); requestAnimationFrame(() => requestAnimationFrame(() => s.pause?.())) } }
 
   /* 3D: one column for every pixel */
-  let raised = 0, rise = 0, heights = null, tall = 0
+  let raised = 0, rise = 0, before = 0, heights = null, tall = 0
   function columns(features) { map.setLayoutProperty('columns', 'visibility', 'none'); map.getSource('columns').setData(features ? { type: 'FeatureCollection', features } : EMPTY); raised = 0; heights = null; cancelAnimationFrame(rise) }
   const lift = (colours) => { if (!heights) return; for (let i = 0; i < heights.length; i++) map.setFeatureState({ source: 'columns', id: i }, { h: heights[i] * raised + 0.05, ...(colours ? { c: `rgb(${colours[i * 3] | 0},${colours[i * 3 + 1] | 0},${colours[i * 3 + 2] | 0})` } : {}) }) }
   function setHeights(next, colours, time = 420) {
-    const a = heights || new Float32Array(next.length), from = a.slice(), t0 = performance.now(); if (!heights) { heights = a; lift(colours) }
+    const a = heights || new Float32Array(next.length), from = a.slice(), t0 = performance.now(); before = t0; if (!heights) { heights = a; lift(colours) }
     cancelAnimationFrame(rise); if (still || next.length > 2600) time = 0
-    const step = (t) => { const q = time ? Math.min(1, (t - t0) / time) : 1, e = 1 - (1 - q) ** 3; for (let i = 0; i < next.length; i++) heights[i] = from[i] + (next[i] - from[i]) * e; if (raised < tall) raised = Math.min(1, raised + 1 / 45); lift(colours); if (q < 1 || raised < tall) rise = requestAnimationFrame(step) }
+    const step = (t) => { const q = time ? Math.min(1, (t - t0) / time) : 1, e = 1 - (1 - q) ** 3; for (let i = 0; i < next.length; i++) heights[i] = from[i] + (next[i] - from[i]) * e; if (raised < tall) raised = Math.min(1, raised + Math.min(40, Math.max(0, t - before)) / 850); before = t; lift(colours); if (q < 1 || raised < tall) rise = requestAnimationFrame(step) }
     rise = requestAnimationFrame(step)
   }
   function relief(on, ring, pad) {
@@ -163,7 +163,7 @@ export function createMap(el, { still, onDraft, onReady, onParcel, onMove, hidde
     finish() { const r = points; this.cancel(); return r },
     cancel() { points = null; cursor = null; dropHandles(); map.getCanvas().style.cursor = ''; map.getSource('draft')?.setData(EMPTY) },
     get drawing() { return !!points },
-    setField, shade, paint, moving, columns, setHeights, relief, stop,
+    setField, shade, paint, moving, columns, setHeights, relief, stop, tint: (colours) => lift(colours),
     columnAt: (point) => { const f = map.queryRenderedFeatures([point.x, point.y], { layers: ['columns'] })[0]; return f ? f.id : -1 }, resize, sharpen,
     goTo(at, zoom = 16.2) { stop(); warm(at, zoom); return fly({ center: at, zoom, pitch: 0, bearing: 0, duration: 3600 }) },
     showField(ring, pad) {

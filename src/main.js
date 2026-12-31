@@ -175,7 +175,7 @@ function scale(v, layer, span) {
 const digits = (layer = app.layer, span = app.span) => (layer === 'kc' || layer === 'ndvi' ? 2 : span === 'day' ? 1 : 0)
 function paintMap(time = 420) {
   const { layer, span, result: r } = app, L = LAYERS[layer], v = values(), [lo, hi] = scale(v, layer, span), k = digits(), past = r.days.filter((d) => !d.forecast), d = today(), real = Object.keys(r.pixels.ndvi).map(Number)
-  pixels.show(v, [lo, hi], L.ramp, k, playing ? 90 : time)
+  pixels.sleep(app.view !== 'map'); pixels.show(v, [lo, hi], L.ramp, k, playing ? 90 : time)
   if (app.view === 'relief') map.setHeights(heights(v, lo, hi), pixels.colours, playing ? 90 : 420)
   const when = span === 'day' ? niceDate(d.iso) : `${niceDate(past[0].iso)} to ${niceDate(past[past.length - 1].iso)}`
   $('#layername').textContent = `${span === 'total' && (layer === 'kc' || layer === 'ndvi') ? 'Average ' : ''}${L.name}${L.unit ? ' in ' + L.unit : ''}, ${when}`
@@ -241,6 +241,7 @@ async function setView(v) {
     if (app.view !== 'field' || now() !== 'result') return
   }
   document.body.dataset.view = v; block?.setActive(v === 'field')
+  pixels.sleep(v !== 'map')
   if (v !== 'field') { map.resize(); map.relief(v === 'relief', app.field.ring, free(true)); paintMap(); if (before === 'field') map.sharpen() }
 }
 let smooth = null
@@ -254,9 +255,15 @@ function placeTags() {
 
 /* ---------- results panel ---------- */
 
+// Pointing at a bar lights its pixels on the map, or its columns in 3D
+function light(set) {
+  if (app.view !== 'relief') return pixels.light(set)
+  const c = Float32Array.from(pixels.colours); if (set) for (let i = 0; i < c.length / 3; i++) if (!set.has(i)) c.set([196, 208, 216], i * 3)
+  map.tint(c)
+}
 function wirePanel() {
   const bins = spread(app), say = $('#binText'), idle = say.textContent
-  all('.spread button').forEach((b) => { const q = bins[b.dataset.bin]; const on = () => { if (!q.area) return; pixels.light(q.set); say.textContent = `${fmt(q.lo)} to ${fmt(q.hi)} mm: ${areaText(q.area)}` }, off = () => { pixels.light(null); say.textContent = idle }; b.onpointerenter = on; b.onfocus = on; b.onpointerleave = off; b.onblur = off })
+  all('.spread button').forEach((b) => { const q = bins[b.dataset.bin]; const on = () => { if (!q.area) return; light(q.set); say.textContent = `${fmt(q.lo)} to ${fmt(q.hi)} mm: ${areaText(q.area)}` }, off = () => { light(null); say.textContent = idle }; b.onpointerenter = on; b.onfocus = on; b.onpointerleave = off; b.onblur = off })
   const on = (s, f) => { const n = $(s); if (n) n.onclick = f }
   on('#leave', leave); on('#edit', () => openSetup(app.field)); on('#csv', saveCsv); on('#pixels', savePixels); on('#share', share); on('#openCheck', openCheck); on('#report', report)
 }
@@ -397,7 +404,7 @@ import('./map.js').then(({ createMap }) => {
   makeSurvey(); window.dss = { app, map, chart, values, get block() { return block } }
 }).catch((e) => { // no 3D graphics: the numbers still work, from a survey number, a file or a saved field
   console.error(e); const nothing = () => {}, soon = async () => {}
-  map = { map: {}, drawing: false, draw: nothing, undo: nothing, finish: () => null, cancel: nothing, setField: nothing, shade: nothing, moving: nothing, columns: nothing, setHeights: nothing, relief: nothing, level: nothing, columnAt: () => -1, paint: nothing, stop: nothing, resize: nothing, sharpen: nothing, parcels: nothing, look: soon, goTo: soon, showField: soon, center: () => [79, 16], zoom: () => 0 }
+  map = { map: {}, drawing: false, draw: nothing, undo: nothing, finish: () => null, cancel: nothing, setField: nothing, shade: nothing, moving: nothing, tint: nothing, columns: nothing, setHeights: nothing, relief: nothing, level: nothing, columnAt: () => -1, paint: nothing, stop: nothing, resize: nothing, sharpen: nothing, parcels: nothing, look: soon, goTo: soon, showField: soon, center: () => [79, 16], zoom: () => 0 }
   makeSurvey(); $('#outline').disabled = $('#locate').disabled = true
   notice('This browser cannot show the map. You can still choose a survey number or open a file. For the map, update the browser or try Chrome.', 15000)
   const l = fromLink(); if (l) openLink(l)
