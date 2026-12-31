@@ -4,7 +4,7 @@
   --ink: #2a2530; --slate: #5f7d8b; --chalk: #f8fafa; --canal: #1f6fb2; --deep: #185c95;
   --soft: #5a666e; --line: #d5dee1; --wash: #e6edef; --alarm: #a33a2a;
   --eto: #c9731a; --etc: #1f6fb2;
-  --panel: 376px; --strip: 236px;
+  --panel: 384px; --strip: 236px;
   --font: 'Anek Telugu Variable', system-ui, sans-serif;
 }
 * { box-sizing: border-box; margin: 0 }
@@ -110,7 +110,7 @@ input[type='date'], .f input, textarea { height: 42px; border: 1px solid #b3c2c8
 .plain { height: 38px; margin-top: 12px }
 .warn { margin-top: 12px; padding: 9px 12px 7px; background: #f9ecd8; font-size: 15px; line-height: 1.38 }
 .big { font-size: 27px; font-weight: 560; line-height: 1; margin: 7px 0 7px } .big b { font-size: 66px; font-weight: 700; font-stretch: 86%; letter-spacing: -.02em; font-variant-numeric: tabular-nums }
-.rows { width: 100%; border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums } .rows th { text-align: left; font-weight: 420 } .rows td { text-align: right; font-weight: 600 } .rows th, .rows td { padding: 7px 0 4px; border-top: 1px solid var(--line); line-height: 1.35; vertical-align: top } .rows td { padding-left: 12px }
+.rows { width: 100%; border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums } .rows th { text-align: left; font-weight: 420 } .rows td { text-align: right; font-weight: 600 } .rows th, .rows td { padding: 7px 0 4px; border-top: 1px solid var(--line); line-height: 1.35; vertical-align: top } .rows td { padding-left: 12px; white-space: nowrap }
 .acts { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center } .acts .plain { margin: 0; width: 100% }
 summary { cursor: pointer; font-weight: 560 } details p { margin-top: 9px; font-size: 15px; line-height: 1.42; color: var(--soft) } details a { color: inherit }
 

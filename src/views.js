@@ -47,8 +47,8 @@ export function panel(app) {
       <button class="plain" id="edit">Change dates or irrigation</button>
       ${warnings(app).map((w) => `<p class="warn">${w}</p>`).join('')}</div>
     <div class="p"><h2>Crop water requirement (ETc)</h2><p class="big"><b id="total">0</b> mm</p><p class="note">${volume(r.total.etc, m2)} for the field, ${perAcre(r.total.etc)}</p>
-      <table class="rows"><tbody>${row('Reference ET (ET₀)', fmt(r.total.eto) + ' mm')}${row('Average crop coefficient (Kc)', fmt(r.total.kc, 2))}${row('ETc across the pixels', Math.round(lo) === Math.round(hi) ? fmt(lo) + ' mm' : `${fmt(lo)} to ${fmt(hi)} mm`)}${row('Irrigation', irrigationText(r))}</tbody></table></div>
-    ${now && ahead.length ? `<div class="p"><h2>Now</h2><table class="rows"><tbody>${row('ETc today', fmt(now.etc, 1) + ' mm')}${row(`ETc in the next ${ahead.length} days`, fmt(next) + ' mm')}${row('Water for those days', perAcre(next))}</tbody></table></div>` : ''}
+      <table class="rows"><tbody>${row('Reference ET (ET₀)', fmt(r.total.eto) + ' mm')}${row('Average Kc', fmt(r.total.kc, 2))}${row('ETc range, pixels', Math.round(lo) === Math.round(hi) ? fmt(lo) + ' mm' : `${fmt(lo)} to ${fmt(hi)} mm`)}${row('Irrigation', irrigationText(r))}</tbody></table></div>
+    ${now && ahead.length ? `<div class="p"><h2>Now</h2><table class="rows"><tbody>${row('ETc today', fmt(now.etc, 1) + ' mm')}${row(`ETc, next ${ahead.length} days`, fmt(next) + ' mm')}${row('Water, those days', perAcre(next))}</tbody></table></div>` : ''}
     <div class="p acts"><button class="plain" id="report">Print or save report</button><button class="link" id="csv">Daily values (CSV)</button><button class="link" id="pixels">Pixel values (GeoJSON)</button><button class="link" id="openCheck">Compare with measured ETc</button><button class="link" id="share">Copy link</button></div>
     <div class="p"><details><summary>Method and data</summary>${method()}</details></div>`
 }
