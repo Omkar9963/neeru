@@ -1,0 +1,25 @@
+{
+ "note": "Survey number and shape only. No owner details.",
+ "districts": [
+  {
+   "n": "Coimbatore",
+   "blocks": [
+    {
+     "n": "Anaimalai",
+     "villages": [
+      {
+       "n": "Periyapodu",
+       "f": "periyapodu.json",
+       "box": [
+        76.81539,
+        10.54606,
+        76.88929,
+        10.62615
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

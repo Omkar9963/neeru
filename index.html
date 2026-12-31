@@ -31,11 +31,13 @@
     <section id="start">
       <h1>How much water does your field need today?</h1>
       <p>Outline it on the map. You don’t have to know the crop: satellites read how green the field is, and the weather does the rest.</p>
-      <div class="row"><button class="primary" id="outline">Outline a field</button><button id="locate">Go to my location</button><button id="open">Open a file</button></div>
-      <button class="link" id="example">Try a field at TNAU, Coimbatore</button>
+      <div class="row"><button class="primary" id="outline">Outline a field</button><button id="bySurvey">Choose a survey number</button></div>
+      <div class="links"><button class="link" id="locate">Go to my location</button><button class="link" id="open">Open a file</button><button class="link" id="example">Try a field at TNAU, Coimbatore</button></div>
       <div id="saved" hidden><h2>Your fields</h2><ul></ul></div>
       <input type="file" id="file" accept=".geojson,.json,.kml" hidden>
     </section>
+
+    <section id="survey" hidden aria-label="Choose a survey number"></section>
 
     <section id="drawbar" hidden aria-live="polite">
       <p id="drawtext"></p>

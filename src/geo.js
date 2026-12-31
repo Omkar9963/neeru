@@ -76,7 +76,7 @@ export function fieldGrid(ring, maxSide = 96) {
     if (edgeDistance(p, local) >= Math.min(9, cell * 0.9)) core.push(r * w + c)
   }
   const use = core.length >= 6 ? core : all.length ? all : [Math.floor(h / 2) * w + Math.floor(w / 2)]
-  return { origin, local, x0, y1, cell, w, h, box, field, use }
+  return { origin, local, x0, y1, cell, w, h, box, field, use, clean: core.length }
 }
 
 // GeoJSON, KML text -> ring of the largest polygon

@@ -20,6 +20,8 @@ const STYLE = {
       type: 'raster', tileSize: 256, maxzoom: 19,
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}']
     },
+    parcels: { type: 'geojson', data: EMPTY },
+    numbers: { type: 'geojson', data: EMPTY },
     field: { type: 'geojson', data: EMPTY },
     draft: { type: 'geojson', data: EMPTY }
   },
@@ -27,6 +29,10 @@ const STYLE = {
     { id: 'space', type: 'background', paint: { 'background-color': '#5f7d8b' } },
     { id: 'photo', type: 'raster', source: 'photo', paint: { 'raster-fade-duration': 160 } },
     { id: 'names', type: 'raster', source: 'names', maxzoom: 15, paint: { 'raster-opacity': 0.85 } },
+    { id: 'field-fill', type: 'fill', source: 'field', paint: { 'fill-color': '#1f6fb2', 'fill-opacity': 0 } },
+    { id: 'parcel-under', type: 'line', source: 'parcels', paint: { 'line-color': '#2a2530', 'line-opacity': 0.35, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1, 17, 4] } },
+    { id: 'parcel-line', type: 'line', source: 'parcels', paint: { 'line-color': '#ffffff', 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 17, 1.6] } },
+    { id: 'parcel-number', type: 'symbol', source: 'numbers', minzoom: 13.6, layout: { 'text-field': ['get', 't'], 'text-font': ['Anek Telugu Variable'], 'text-size': ['interpolate', ['linear'], ['zoom'], 14, 12, 18, 17], 'text-padding': 6 }, paint: { 'text-color': '#ffffff', 'text-halo-color': '#2a2530', 'text-halo-width': 1.4 } },
     { id: 'field-line-under', type: 'line', source: 'field', paint: { 'line-color': '#2a2530', 'line-width': 6, 'line-opacity': 0.55 } },
     { id: 'field-line', type: 'line', source: 'field', paint: { 'line-color': '#ffffff', 'line-width': 2.5 } },
     { id: 'draft-fill', type: 'fill', source: 'draft', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#1f6fb2', 'fill-opacity': 0.28 } },
@@ -38,7 +44,7 @@ const STYLE = {
 }
 const poly = (ring) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } })
 
-export function createMap(el, { still, onDraft, onReady, hidden = () => false }) {
+export function createMap(el, { still, onDraft, onReady, onParcel, hidden = () => false }) {
   const map = new GlMap({ container: el, style: STYLE, center: [79.5, 16], zoom: 2.1, pitch: 0, maxPitch: 75, attributionControl: false, canvasContextAttributes: { antialias: false }, fadeDuration: 0, cancelPendingTileRequestsWhileZooming: false, trackResize: false })
   map.addControl(new AttributionControl({ compact: true }), 'bottom-left')
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-left')
@@ -69,7 +75,9 @@ export function createMap(el, { still, onDraft, onReady, hidden = () => false })
     onDraft({ count: ring.length, area: ring.length > 2 ? areaM2(ring) : 0, crossed: ring.length > 3 && crosses(ring) })
   }
   const near = (e) => points?.length > 2 && (() => { const a = map.project(points[0]); return Math.hypot(a.x - e.point.x, a.y - e.point.y) < 16 })()
+  let picking = false
   map.on('click', (e) => {
+    if (picking && !points) { onParcel?.([e.lngLat.lng, e.lngLat.lat]); return }
     if (!points || handles.length) return
     if (near(e)) { onDraft({ close: true }); return }
     points.push([e.lngLat.lng, e.lngLat.lat]); cursor = null; show()
@@ -134,6 +142,20 @@ export function createMap(el, { still, onDraft, onReady, hidden = () => false })
       if (!cam) return Promise.resolve()
       warm([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], cam.zoom - 0.5)
       return fly({ ...cam, zoom: cam.zoom - 0.5, pitch: tilt, bearing: -18, duration: Math.abs(map.getZoom() - cam.zoom) < 3 ? 1200 : 3200 })
+    },
+    // Survey map: rings with their survey numbers, or nothing
+    parcels(rings, numbers = []) {
+      picking = !!rings; stop(); map.setPaintProperty('field-fill', 'fill-opacity', picking ? 0.34 : 0)
+      map.getSource('parcels').setData({ type: 'FeatureCollection', features: (rings || []).map(poly) })
+      map.getSource('numbers').setData({ type: 'FeatureCollection', features: numbers.map(([t, at]) => ({ type: 'Feature', properties: { t }, geometry: { type: 'Point', coordinates: at } })) })
+      map.getCanvas().style.cursor = picking ? 'pointer' : ''
+    },
+    look(box, pad, maxZoom = 18) {
+      stop()
+      const b = [[box[0], box[1]], [box[2], box[3]]], cam = map.cameraForBounds(b, { padding: pad, maxZoom }) || map.cameraForBounds(b, { padding: 20, maxZoom })
+      if (!cam) return Promise.resolve()
+      warm([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], cam.zoom)
+      return fly({ ...cam, pitch: 0, bearing: 0, duration: Math.abs(map.getZoom() - cam.zoom) < 3 ? 1100 : 3200 })
     },
     center: () => { const c = map.getCenter(); return [c.lng, c.lat] },
     zoom: () => map.getZoom()

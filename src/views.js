@@ -45,7 +45,7 @@ export function panel(app) {
     ${known.length ? `<div class="chips">${known.map((d) => `<button data-day="${d}" title="Remove">${short(d)}</button>`).join('')}</div>` : ''}
     <button class="plain" id="mark"></button>
     <p class="sum">To mark another day, pick it on the season strip first.</p></div>
-  <div class="p sure"><h2>How sure is this?</h2><ul>${sureness(r, data, f)}</ul></div>
+  <div class="p sure"><h2>How sure is this?</h2><ul>${sureness(r, data, f, app.grid)}</ul></div>
   <div class="p acts"><button class="link" id="openCheck">Check with measurements</button><button class="link" id="openSettings">Change the method</button><button class="link" id="csv">Download daily values</button><button class="link" id="picture">Save a picture</button><button class="link" id="share">Copy a link to this field</button></div>
   <div class="p credit"><p>Contains Copernicus Sentinel-2 data, read from <a href="https://planetarycomputer.microsoft.com/">Microsoft Planetary Computer</a>. Weather from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Place search from <a href="https://photon.komoot.io/">Photon</a> and OpenStreetMap.</p><p>Your fields are kept only in this browser.</p></div>`
 }
@@ -58,13 +58,14 @@ function irrigationText(r, f, last) {
   return m === 'no' ? 'Only rain is counted.' : 'No sign of irrigation in the greenness, so only rain is counted. If you irrigated, mark the day.'
 }
 
-function sureness(r, data, f) {
+function sureness(r, data, f, grid) {
   const age = r.imageAge, a = []
   a.push([age <= 7 ? '' : age <= IMAGE_OK_DAYS ? 'fair' : 'poor', `Last clear satellite image: ${nice(r.lastImage)}, ${age === 0 ? 'today' : count(age, 'day') + ' ago'}.${age > IMAGE_OK_DAYS ? ' The crop may have changed since then.' : ''}`])
   a.push(['', 'Weather is from ECMWF. At Coimbatore airport its reference ET was 3% below the station, with a typical daily error of 0.6 mm.'])
   const c = r.check
   if (c?.live) a.push([Math.abs(c.live.bias) < 0.5 && c.live.rmse < 1 ? '' : 'fair', `Checked against ${c.live.n} measured days: typical error ${fmt(c.live.rmse, 2)} mm a day.`])
   else a.push(['poor', 'Not checked against measured water use of this field. Published equations for different crops differ by about 20%.'])
+  if (grid.clean < 6) a.push(['fair', 'This field is small. Most of its 10 m satellite squares also see the land next to it.'])
   if (f.settings.flooded) a.push(['fair', 'For flooded rice, water that seeps down is not included.'])
   if (r.missing.length) a.push(['fair', `${count(r.missing.length, 'day has', 'days have')} no weather data and ${r.missing.length === 1 ? 'is' : 'are'} left out.`])
   return a.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')

@@ -3,6 +3,7 @@ import * as E from './engine.js'
 import { areaM2, centroid, fieldGrid, readOutline, crosses } from './geo.js'
 import { loadWeather, listScenes, loadScenes, findPlace } from './sources.js'
 import { createTimeline } from './timeline.js'
+import { createSurvey } from './survey.js'
 import { gridPicture, fieldPicture } from './colour.js'
 import { panel, settingsForm, checkForm, fmt, needText } from './views.js'
 
@@ -14,14 +15,14 @@ const DEFAULTS = () => ({ eq: { ...E.EQUATION }, soil: 'loam', soilEvap: true, f
 const ACRE = 4046.8564
 
 const app = { field: null, grid: null, data: null, result: null, at: 0, unit: read('neeru.unit') || 'litres', view: 'field' }
-let map = null, block = null, job = null, playing = 0
+let map = null, survey = null, block = null, job = null, playing = 0
 
 function read(k) { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }
 function write(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* private window: nothing is kept */ } }
 
 /* ---------- small things ---------- */
 
-const state = (s) => { document.body.dataset.state = s; $('#drawbar').hidden = s !== 'drawing'; $('#reading').hidden = s !== 'reading' }
+const state = (s) => { document.body.dataset.state = s; $('#drawbar').hidden = s !== 'drawing'; $('#reading').hidden = s !== 'reading'; $('#survey').hidden = s !== 'survey' }
 let noticeTimer
 function notice(text, ms = 6000) { const n = $('#notice'); n.textContent = text; n.hidden = !text; clearTimeout(noticeTimer); if (text) noticeTimer = setTimeout(() => { n.hidden = true }, ms) }
 const covered = () => document.body.dataset.state === 'result' && app.view === 'field' && !!block
@@ -317,9 +318,10 @@ const timeline = createTimeline($('#strip'), { still, onPick: (d, i) => showDay(
 $('#strip').addEventListener('pointerdown', stopPlay); $('#play').onclick = togglePlay
 $('#view').onclick = (e) => { const v = e.target.dataset.view; if (v) { setView(v); if (v === 'field') { block?.resize(); block?.regrow() } } }
 $('#outline').onclick = startDrawing; $('#finish').onclick = useDrawing; $('#undo').onclick = () => map.undo(); $('#cancel').onclick = cancelDrawing
+$('#bySurvey').onclick = () => { state('survey'); survey.open() }
 $('#example').onclick = () => newField(EXAMPLE.ring, EXAMPLE.name)
 $('#stop').onclick = () => { job?.abort(); app.result ? (state('result'), setView('field')) : leave() }
-$('#home').onclick = (e) => { e.preventDefault(); map.cancel(); leave() }
+$('#home').onclick = (e) => { e.preventDefault(); map.cancel(); survey.hide(); leave() }
 $('#open').onclick = () => $('#file').click()
 $('#file').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return
@@ -343,7 +345,7 @@ $('#place').addEventListener('input', (e) => {
     } catch (err) { if (err.name !== 'AbortError') notice('Place search is not answering. Move the map by hand, or enter coordinates.') }
   }, 260)
 })
-const go = (p) => { places.hidden = true; $('#place').value = p.name; $('#place').blur(); map.goTo(p.at, p.detail === 'Coordinates' ? 16.5 : 14.6); if (document.body.dataset.state === 'result') leave() }
+const go = (p) => { places.hidden = true; $('#place').value = p.name; $('#place').blur(); map.goTo(p.at, p.detail === 'Coordinates' ? 16.5 : 14.6); if (document.body.dataset.state === 'survey') survey.hide(); if (document.body.dataset.state !== 'drawing') leave() }
 $('#search').onsubmit = (e) => { e.preventDefault(); if (found[0] && !places.hidden) go(found[0]) }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#search')) places.hidden = true })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { places.hidden = true; if (map?.drawing) cancelDrawing() } else if (map?.drawing && !app.editing && e.key === 'Backspace' && !/INPUT|TEXTAREA/.test(e.target.tagName)) map.undo(); else if (map?.drawing && e.key === 'Enter' && e.target === document.body) useDrawing() })
@@ -359,7 +361,8 @@ document.fonts?.ready.then(() => timeline.draw())
 
 import('./map.js').then(({ createMap }) => {
   let first = true
-  map = createMap($('#map'), { still, hidden: covered, onDraft: drawInfo, onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) newField(l.ring, l.name, l.start); requestIdleCallback?.(() => import('./block.js')) } })
+  map = createMap($('#map'), { still, hidden: covered, onParcel: (p) => survey.tap(p), onDraft: drawInfo, onReady: () => { if (!first) return; first = false; const l = fromLink(); if (l) newField(l.ring, l.name, l.start); requestIdleCallback?.(() => import('./block.js')) } })
+  survey = createSurvey($('#survey'), { map, small, areaText, onUse: (ring, name) => newField(ring, name), onClose: () => state('start'), onError: notice })
   window.neeru = { app, map, get block() { return block }, timeline }
 }).catch((e) => { console.error(e); notice('This browser cannot show the 3D map. Update it, or try Chrome.', 60000) })
 listFields()
