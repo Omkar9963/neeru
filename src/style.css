@@ -70,7 +70,8 @@ body:not([data-state='start']) #start { display: none }
 .row .primary:hover, .primary:hover { background: #185c95 }
 .primary:disabled, .row .primary:disabled { background: #b8c6cc; color: #f3f6f7; cursor: default }
 .link { padding: 0; color: #17619e; font-weight: 520; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px }
-.link:hover { text-decoration-thickness: 2px }
+.link:disabled { color: var(--soft); text-decoration: none; cursor: default }
+.link:not(:disabled):hover { text-decoration-thickness: 2px }
 .links { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 16px }
 #survey { width: min(400px, calc(100% - 40px)) } #survey h1 { font-size: 27px }
 .combos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 12px; margin-top: 14px } .combos > div { position: relative; min-width: 0 } .combos > div:nth-child(3) { grid-column: 1 / 3 }

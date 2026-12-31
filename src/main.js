@@ -115,8 +115,9 @@ async function openField(f) {
     if (e.name === 'AbortError') return
     console.error(e); state('start')
     notice(e.message === 'no-images' ? 'No clear satellite image of this field in this period. Choose an earlier start date or try again after the clouds pass.'
+      : e.message === 'weather-limit' ? 'The free weather service has reached its daily limit for this internet connection. Try another connection, such as mobile data, or try again tomorrow.'
       : e.message === 'satellite' ? 'The satellite service is not answering. Try again in a few minutes.'
-        : navigator.onLine === false ? 'You are offline. Connect to the internet and try again.' : 'The weather or satellite service did not answer. Try again in a minute.', 12000)
+        : navigator.onLine === false ? 'You are offline. Connect to the internet and try again.' : 'The weather or satellite service did not answer. Try again in a minute.', 20000)
   }
 }
 

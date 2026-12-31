@@ -41,6 +41,7 @@ def route(r):
     if 'Boundaries' in u: return r.fulfill(body=BLANK,content_type='image/png',headers=cors)
     if 'elevation-tiles' in u: return r.fulfill(body=FLAT,content_type='image/png',headers=cors)
     if MODE['fail'] and MODE['fail'] in u: return r.fulfill(status=503,body='no',headers=cors)
+    if MODE.get('limit') and 'open-meteo' in u: return r.fulfill(status=429,body='{"error":true,"reason":"Daily API request limit exceeded. Please try again tomorrow."}',headers=cors)
     J=lambda o:r.fulfill(body=json.dumps(o),content_type='application/json',headers=cors)
     if 'api.open-meteo.com/v1/forecast' in u: return J(dict(utc_offset_seconds=19800,elevation=427,hourly=hours(today-dt.timedelta(14),today+dt.timedelta(7))))
     if 'archive-api' in u:

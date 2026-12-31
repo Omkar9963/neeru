@@ -9,6 +9,7 @@ async function get(url, options = {}, tries = 3) {
     try {
       const r = await fetch(url, options)
       if (r.ok) return r
+      if (r.status === 429 && /daily|hourly/i.test(await r.clone().text().catch(() => ''))) throw Object.assign(new Error('weather-limit'), { final: true })
       if (r.status < 500 && r.status !== 429) throw Object.assign(new Error('HTTP ' + r.status), { final: true })
       throw new Error('HTTP ' + r.status)
     } catch (e) {
@@ -20,14 +21,26 @@ async function get(url, options = {}, tries = 3) {
 
 /* ---------- Weather: ECMWF through Open-Meteo ---------- */
 
+// Weather is kept for 3 hours, which spares the free service; if it does not answer, up to 2 days old weather is used
+async function weatherJson(url, signal) {
+  const c = 'caches' in self ? await caches.open('neeru-weather-1').catch(() => null) : null, hit = c && await c.match(url)
+  const age = hit ? (Date.now() - Number(hit.headers.get('x-saved'))) / 36e5 : Infinity
+  if (age < 3) return hit.json()
+  try {
+    const text = await (await get(url, { signal })).text()
+    c?.put(url, new Response(text, { headers: { 'x-saved': String(Date.now()) } })).catch(() => {})
+    return JSON.parse(text)
+  } catch (e) { if (age < 48 && !signal?.aborted) return hit.json(); throw e }
+}
+
 export async function loadWeather([lon, lat], fromDay, signal) {
   const q = `latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&hourly=${HOURLY}&wind_speed_unit=ms&timezone=auto`
-  const f = await (await get(`https://api.open-meteo.com/v1/forecast?${q}&past_days=14&forecast_days=8`, { signal })).json()
+  const f = await weatherJson(`https://api.open-meteo.com/v1/forecast?${q}&past_days=14&forecast_days=8`, signal)
   const recent = dailyWeather(f.hourly)
   const today = msToDay(Date.now(), f.utc_offset_seconds)
   let older = {}
   if (fromDay < today - 14) {
-    const a = await (await get(`https://archive-api.open-meteo.com/v1/archive?${q}&start_date=${dayToIso(fromDay)}&end_date=${dayToIso(today - 10)}`, { signal })).json()
+    const a = await weatherJson(`https://archive-api.open-meteo.com/v1/archive?${q}&start_date=${dayToIso(fromDay)}&end_date=${dayToIso(today - 10)}`, signal)
     older = dailyWeather(a.hourly)
   }
   return { days: { ...older, ...recent }, today, offset: f.utc_offset_seconds, elev: f.elevation }
